@@ -1132,6 +1132,23 @@ class BlogPost(Base):
     comments    = relationship("BlogComment", back_populates="post", cascade="all, delete-orphan", order_by="desc(BlogComment.created_at)")
     ratings     = relationship("BlogRating", back_populates="post", cascade="all, delete-orphan")
     reactions   = relationship("BlogReaction", back_populates="post", cascade="all, delete-orphan")
+    view_events = relationship("BlogPostView", back_populates="post", cascade="all, delete-orphan")
+
+
+class BlogPostView(Base):
+    """One row per counted blog pageview (after IP+slug dedup).
+
+    Enables time-series analytics (daily traffic chart in /admin/blogs) that the
+    scalar BlogPost.views counter can't provide. ip_hash stores a SHA-256 hash
+    (never the raw IP) so "unique viewers" can be computed without retaining
+    personal data."""
+    __tablename__ = "blog_post_views"
+    id         = Column(Integer, primary_key=True, index=True)
+    post_id    = Column(Integer, ForeignKey("blog_posts.id", ondelete="CASCADE"), nullable=False, index=True)
+    viewed_at  = Column(DateTime(timezone=True), server_default=func.now(), nullable=False, index=True)
+    ip_hash    = Column(String(64), nullable=True)
+
+    post       = relationship("BlogPost", back_populates="view_events")
 
 
 class StaticPage(Base):

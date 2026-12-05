@@ -9,10 +9,21 @@ import { API_BASE_URL as API } from "@/lib/config";
 
 interface C { id:number; name:string; content:string; parent_id:number|null; created_at:string; replies:C[]; }
 
-interface BlogDetailClientProps { slug: string; initialData?: any; }
+interface BlogDetailClientProps { slug: string; initialData?: any; articleUrl?: string; }
 
 const fmt=(iso?:string|null)=>{if(!iso)return"";const d=new Date(iso);return d.toLocaleDateString("en-US",{month:"long",day:"numeric",year:"numeric"});};
 const A=({n,s=40}:{n:string;s?:number})=><div style={{width:s,height:s,borderRadius:"50%",background:"#0a1628",display:"flex",alignItems:"center",justifyContent:"center",color:"#fff",fontSize:s>36?16:12,fontWeight:700,flexShrink:0}}>{(n||"A").charAt(0).toUpperCase()}</div>;
+// "Read this article with AI" — opens each assistant with the article URL
+// preloaded via its standard prefilled-prompt query param.
+const AI_PROMPT=(u:string)=>encodeURIComponent(`Read this article: ${u}`);
+const AI_READERS:{name:string;href:(u:string)=>string}[]=[
+  {name:"ChatGPT",   href:(u)=>`https://chatgpt.com/?q=${AI_PROMPT(u)}`},
+  {name:"Claude",    href:(u)=>`https://claude.ai/new?q=${AI_PROMPT(u)}`},
+  {name:"Gemini",    href:(u)=>`https://gemini.google.com/app?q=${AI_PROMPT(u)}`},
+  {name:"Perplexity",href:(u)=>`https://www.perplexity.ai/search?q=${AI_PROMPT(u)}`},
+  {name:"Copilot",   href:(u)=>`https://copilot.microsoft.com/?q=${AI_PROMPT(u)}`},
+  {name:"Grok",      href:(u)=>`https://grok.com/?q=${AI_PROMPT(u)}`},
+];
 const Sk=({h,w="100%",mb=0,d="0s"}:{h:number;w?:string;mb?:number;d?:string})=><div style={{height:h,width:w,background:"#e2e8f0",borderRadius:h>30?8:6,marginBottom:mb,animation:`blog-skeleton-pulse 1.6s ease-in-out infinite`,animationDelay:d}}/>;
 const In=({p,v,onChange,t="text",r=1}:{p:string;v:string;onChange:(v:string)=>void;t?:string;r?:number})=>{
   const base={width:"100%",padding:"12px 16px",borderRadius:10,border:"1px solid #e2e8f0",fontSize:14,outline:"none",fontFamily:"inherit",marginBottom:10};
@@ -20,7 +31,7 @@ const In=({p,v,onChange,t="text",r=1}:{p:string;v:string;onChange:(v:string)=>vo
   <input type={t} placeholder={p} value={v} onChange={e=>onChange(e.target.value)} style={base as any}/>;
 };
 
-export default function BlogDetailClient({ slug, initialData }: BlogDetailClientProps){
+export default function BlogDetailClient({ slug, initialData, articleUrl }: BlogDetailClientProps){
   const [data,setData]=useState<any>(initialData||null);const [load,setLoad]=useState(!initialData);
   const [comments,setComments]=useState<C[]>([]);const [ratings,setRatings]=useState<any>(null);const [related,setRelated]=useState<any[]>([]);
   const [name,setName]=useState("");const [email,setEmail]=useState("");const [body,setBody]=useState("");const [replyTo,setReplyTo]=useState<number|null>(null);
@@ -32,15 +43,19 @@ export default function BlogDetailClient({ slug, initialData }: BlogDetailClient
     if(!slug)return;
     // If we already have server-fetched initialData, skip the duplicate post
     // fetch and only load the secondary data (comments, ratings, related).
+    // Client-side view beacon: counts real visitors (deduped per IP+post on the
+    // backend) and feeds the admin analytics chart. Fires exactly once per mount.
+    const pingView=(postId:number)=>{fetch(`${API}/blogs/${postId}/view`,{method:"POST"}).catch(()=>{});};
     if(initialData){
       if(initialData.detail){window.location.href="/";return;}
       const d=initialData;
+      pingView(d.post.id);
       fetch(`${API}/blogs/${d.post.id}/comments`).then(r=>r.json()).then(c=>setComments(c.items||[]));
       fetch(`${API}/blogs/${d.post.id}/ratings`).then(r=>r.json()).then(rt=>setRatings(rt));
       fetch(`${API}/blogs?status=published&category_id=${d.post.category_id}&limit=4`).then(r=>r.json()).then(rel=>setRelated((rel.items||[]).filter((p:any)=>p.id!==d.post.id).slice(0,3)));
       return;
     }
-    fetch(`${API}/blogs/slug/${slug}`).then(r=>r.json()).then(d=>{if(d.detail){window.location.href="/";return;}setData(d);setLoad(false);fetch(`${API}/blogs/${d.post.id}/comments`).then(r=>r.json()).then(c=>setComments(c.items||[]));fetch(`${API}/blogs/${d.post.id}/ratings`).then(r=>r.json()).then(rt=>setRatings(rt));fetch(`${API}/blogs?status=published&category_id=${d.post.category_id}&limit=4`).then(r=>r.json()).then(rel=>setRelated((rel.items||[]).filter((p:any)=>p.id!==d.post.id).slice(0,3)));}).catch(()=>{setLoad(false);window.location.href="/";});
+    fetch(`${API}/blogs/slug/${slug}`).then(r=>r.json()).then(d=>{if(d.detail){window.location.href="/";return;}setData(d);setLoad(false);pingView(d.post.id);fetch(`${API}/blogs/${d.post.id}/comments`).then(r=>r.json()).then(c=>setComments(c.items||[]));fetch(`${API}/blogs/${d.post.id}/ratings`).then(r=>r.json()).then(rt=>setRatings(rt));fetch(`${API}/blogs?status=published&category_id=${d.post.category_id}&limit=4`).then(r=>r.json()).then(rel=>setRelated((rel.items||[]).filter((p:any)=>p.id!==d.post.id).slice(0,3)));}).catch(()=>{setLoad(false);window.location.href="/";});
   },[slug,initialData]);
 
   const T=(msg:string,type="success")=>{setToast({msg,type});setTimeout(()=>setToast(null),3000);};
@@ -74,6 +89,27 @@ export default function BlogDetailClient({ slug, initialData }: BlogDetailClient
         <div style={{position:"absolute",inset:0,display:"flex",flexDirection:"column",justifyContent:"flex-end",padding:"0 24px clamp(32px,6vw,64px)",maxWidth:900,margin:"0 auto",width:"100%",boxSizing:"border-box"}}>
           {post.category_name&&<span style={{alignSelf:"flex-start",background:"#e63946",color:"#fff",fontSize:11,fontWeight:700,padding:"4px 12px",borderRadius:999,textTransform:"uppercase",letterSpacing:0.5,marginBottom:14,boxShadow:"0 2px 8px rgba(0,0,0,0.2)"}}>{post.category_name}</span>}
           <h1 style={{fontSize:"clamp(24px,4.5vw,44px)",fontWeight:800,color:"#fff",lineHeight:1.15,marginBottom:16,letterSpacing:-0.6,textShadow:"0 2px 12px rgba(0,0,0,0.4)"}}>{post.title}</h1>
+          {/* Read this article with AI — sits directly under the title */}
+          <div style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:8,marginBottom:16}}>
+            <span style={{fontSize:12,fontWeight:700,color:"rgba(255,255,255,0.75)",letterSpacing:0.3,display:"flex",alignItems:"center",gap:6}}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fbbf24" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2l1.9 5.8 5.8 1.9-5.8 1.9L12 17.4l-1.9-5.8-5.8-1.9 5.8-1.9z"/><path d="M19 15l.9 2.6 2.6.9-2.6.9L19 22l-.9-2.6-2.6-.9 2.6-.9z"/></svg>
+              Read this article with AI
+            </span>
+            {AI_READERS.map(ai=>(
+              <a
+                key={ai.name}
+                href={ai.href(articleUrl||(typeof window!=="undefined"?window.location.href:""))}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{display:"inline-flex",alignItems:"center",gap:5,padding:"4px 12px",borderRadius:999,background:"rgba(255,255,255,0.12)",border:"1px solid rgba(255,255,255,0.22)",color:"#fff",fontSize:12,fontWeight:600,textDecoration:"none",backdropFilter:"blur(4px)",transition:"all 0.2s ease"}}
+                onMouseEnter={e=>{e.currentTarget.style.background="#e63946";e.currentTarget.style.borderColor="#e63946";}}
+                onMouseLeave={e=>{e.currentTarget.style.background="rgba(255,255,255,0.12)";e.currentTarget.style.borderColor="rgba(255,255,255,0.22)";}}
+              >
+                {ai.name}
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M7 17L17 7M7 7h10v10"/></svg>
+              </a>
+            ))}
+          </div>
           <div style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:"8px 20px",marginBottom:4}}>
             <span style={{fontSize:13,color:"rgba(255,255,255,0.85)",display:"flex",alignItems:"center",gap:6}}>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.7)" strokeWidth="2"><path d="M19 4h-1V2h-2v2H8V2H6v2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V10h14v10z"/></svg>
@@ -88,7 +124,9 @@ export default function BlogDetailClient({ slug, initialData }: BlogDetailClient
               {post.views||0} views
             </span>
             <span style={{fontSize:13,color:"rgba(255,255,255,0.85)",display:"flex",alignItems:"center",gap:6}}>
-              <A n={author?.name||"A"} s={22}/>
+              {author?.profile_image
+                ?<img src={author.profile_image} alt={author.name||"Author"} loading="lazy" style={{width:22,height:22,borderRadius:"50%",objectFit:"cover",border:"1px solid rgba(255,255,255,0.4)",flexShrink:0}} onError={e=>{e.currentTarget.style.display="none";}}/>
+                :<A n={author?.name||"A"} s={22}/>}
               {author?.name||"Team IINM"}
             </span>
           </div>
@@ -104,7 +142,7 @@ export default function BlogDetailClient({ slug, initialData }: BlogDetailClient
           {post.tags&&<div style={{display:"flex",flexWrap:"wrap",gap:8,marginBottom:32}}>{post.tags.split(",").map((t:string)=><span key={t} style={{background:"rgba(10,22,40,0.05)",color:"#475569",fontSize:13,fontWeight:600,padding:"6px 14px",borderRadius:999,border:"1px solid rgba(10,22,40,0.08)"}}>#{t.trim()}</span>)}</div>}
 
           <div style={{display:"flex",gap:16,alignItems:"center",padding:20,borderRadius:14,background:"#fff",border:"1px solid #e2e8f0",marginBottom:32,boxShadow:"0 2px 8px rgba(10,22,40,0.04)"}}>
-            {author?.profile_image?<img src={author.profile_image} alt={author.name} loading="lazy" style={{width:60,height:60,borderRadius:"50%",objectFit:"cover",border:"2px solid #e2e8f0",flexShrink:0}}/>:<A n={author?.name||"A"} s={60}/>}
+            {author?.profile_image?<img src={author.profile_image} alt={author.name} loading="lazy" style={{width:60,height:60,borderRadius:"50%",objectFit:"cover",border:"2px solid #e2e8f0",flexShrink:0}} onError={e=>{e.currentTarget.style.display="none";}}/>:<A n={author?.name||"A"} s={60}/>}
             <div style={{flex:1,minWidth:0}}>
               <div style={{fontSize:16,fontWeight:700,color:"#0a1628",marginBottom:4}}>{author?.name||"Team IINM"}</div>
               <div style={{fontSize:13,color:"#64748b",lineHeight:1.5}}>{author?.bio||"Passionate educator and tech writer sharing insights on AI, programming, and the future of learning."}</div>

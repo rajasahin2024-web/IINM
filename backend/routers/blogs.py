@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import or_, func
 from pydantic import BaseModel
 from typing import Optional, List, Literal
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import re
 import math
 import hashlib
@@ -20,7 +20,7 @@ except ImportError:
     _HAS_NH3 = False
 
 from database import get_db, SessionLocal
-from models import BlogPost, BlogCategory, BlogSubCategory, DeviceSession, BlogAuthor, BlogRevision, BlogComment, BlogRating, BlogReaction
+from models import BlogPost, BlogCategory, BlogSubCategory, DeviceSession, BlogAuthor, BlogRevision, BlogComment, BlogRating, BlogReaction, BlogPostView
 from fastapi import Header
 from security import check_public_rate_limit, get_client_ip, verify_turnstile, hash_ip, should_count_view
 
@@ -118,6 +118,16 @@ def _unique_slug(base: str, model, db: Session, exclude_id: int = None) -> str:
             return candidate
         candidate = f"{slug}-{n}"
         n += 1
+
+
+def _record_view_event(post_id: int, ip_hash: Optional[str], db: Session) -> None:
+    """Insert a blog_post_views row for analytics. Best-effort: a failure (e.g.
+    table not yet created before migrations run) must never break a public read."""
+    try:
+        db.add(BlogPostView(post_id=post_id, ip_hash=ip_hash))
+        db.commit()
+    except Exception:
+        db.rollback()
 
 
 def _reading_time(html_content: str) -> int:
@@ -487,6 +497,70 @@ def post_stats(db: Session = Depends(get_db)):
     }
 
 
+@router.get("/analytics/views")
+def blog_view_analytics(
+    days: int = 30,
+    device: str = Depends(require_device),
+    db: Session = Depends(get_db),
+):
+    """Admin: blog traffic analytics for the /admin/blogs chart.
+
+    Returns a zero-filled daily series of counted pageviews + unique viewers
+    (distinct ip_hash), plus top posts by views inside the range."""
+    days = max(1, min(int(days or 30), 365))
+    today = datetime.now(timezone.utc).date()
+    start = today - timedelta(days=days - 1)
+    since = datetime.combine(start, datetime.min.time(), tzinfo=timezone.utc)
+
+    day_col = func.date(BlogPostView.viewed_at)
+    try:
+        daily = db.query(
+            day_col.label("d"),
+            func.count(BlogPostView.id).label("views"),
+            func.count(func.distinct(BlogPostView.ip_hash)).label("uniq"),
+        ).filter(BlogPostView.viewed_at >= since).group_by(day_col).all()
+    except Exception:
+        # Table not yet migrated — degrade to an empty chart rather than 500.
+        db.rollback()
+        daily = []
+    by_day = {str(d): (v, u) for d, v, u in daily}
+
+    series = []
+    for i in range(days):
+        d = (start + timedelta(days=i)).isoformat()
+        views, uniq = by_day.get(d, (0, 0))
+        series.append({"date": d, "views": views, "unique_viewers": uniq})
+
+    try:
+        total_views = db.query(func.count(BlogPostView.id)).filter(
+            BlogPostView.viewed_at >= since).scalar() or 0
+        unique_viewers = db.query(func.count(func.distinct(BlogPostView.ip_hash))).filter(
+            BlogPostView.viewed_at >= since).scalar() or 0
+        top = db.query(
+            BlogPost.id,
+            BlogPost.title,
+            BlogPost.slug,
+            func.count(BlogPostView.id).label("views"),
+        ).join(BlogPostView, BlogPostView.post_id == BlogPost.id) \
+         .filter(BlogPostView.viewed_at >= since) \
+         .group_by(BlogPost.id, BlogPost.title, BlogPost.slug) \
+         .order_by(func.count(BlogPostView.id).desc()).limit(5).all()
+    except Exception:
+        db.rollback()
+        total_views, unique_viewers, top = 0, 0, []
+
+    return {
+        "days": days,
+        "series": series,
+        "totals": {
+            "views": total_views,
+            "unique_viewers": unique_viewers,
+            "avg_per_day": round(total_views / days, 1),
+        },
+        "top_posts": [{"id": t.id, "title": t.title, "slug": t.slug, "views": t.views} for t in top],
+    }
+
+
 @router.get("/{post_id}")
 def get_post(post_id: int, request: Request, db: Session = Depends(get_db)):
     p = db.query(BlogPost).filter(BlogPost.id == post_id).first()
@@ -773,13 +847,21 @@ def migrate_base64_images(db: Session = Depends(get_db)):
 # ═══════════════════════════════════════════════════════════════
 
 @router.post("/{post_id}/view")
-def increment_view(post_id: int, db: Session = Depends(get_db)):
-    """Increment view count without auth (called on page load)."""
+def increment_view(post_id: int, request: Request, db: Session = Depends(get_db)):
+    """Public view beacon called once per article render by the client.
+
+    Dedups on (client_ip, post_id) within the TTL window so refreshes don't
+    inflate counts, and records a blog_post_views row for the admin analytics
+    chart. Unlike counting inside GET /slug/{slug}, this sees the real visitor
+    IP — the SSR fetch would attribute every view to the Next.js server."""
     p = db.query(BlogPost).filter(BlogPost.id == post_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Post not found")
-    p.views += 1
-    db.commit()
+    client_ip = get_client_ip(request)
+    if should_count_view(client_ip, f"post-{post_id}"):
+        p.views = (p.views or 0) + 1
+        db.commit()
+        _record_view_event(post_id, hash_ip(client_ip), db)
     return {"views": p.views}
 
 @router.post("/{post_id}/clap")
@@ -826,13 +908,9 @@ def get_post_by_slug(slug: str, request: Request, db: Session = Depends(get_db))
     p = db.query(BlogPost).filter(BlogPost.slug == slug).first()
     if not p or p.status != "published":
         raise HTTPException(status_code=404, detail="Post not found")
-    # Increment views only if this (IP, slug) pair hasn't been seen recently,
-    # so refreshes/bots/crawlers don't inflate the count. Avoids turning every
-    # read into a write when the same user revisits within the TTL window.
-    client_ip = get_client_ip(request)
-    if should_count_view(client_ip, slug):
-        p.views = (p.views or 0) + 1
-        db.commit()
+    # Views are counted by the client-side POST /{id}/view beacon (it sees the
+    # real visitor IP). Counting here would attribute every ISR render to the
+    # Next.js server's IP — one dedup bucket for all visitors.
     # Rating stats via SQL aggregation (avoid loading all rows into Python).
     avg_rating = db.query(func.avg(BlogRating.rating)).filter(BlogRating.post_id == p.id).scalar()
     rating_count = db.query(func.count(BlogRating.id)).filter(BlogRating.post_id == p.id).scalar()

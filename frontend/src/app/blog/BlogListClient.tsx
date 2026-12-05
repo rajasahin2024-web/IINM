@@ -12,6 +12,7 @@ interface Post {
   featured_image: string | null;
   category_name: string | null;
   author_name: string;
+  author_avatar: string | null;
   published_at: string;
   reading_time: number;
   views: number;
@@ -22,6 +23,19 @@ const fmt = (iso?: string | null) => {
   const d = new Date(iso);
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 };
+
+const AuthorChip = ({ avatar, name, dark = false }: { avatar?: string | null; name?: string | null; dark?: boolean }) => (
+  <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+    {avatar ? (
+      <img src={avatar} alt={name || "Author"} loading="lazy" style={{ width: 20, height: 20, borderRadius: "50%", objectFit: "cover", flexShrink: 0, border: "1px solid #e2e8f0" }} onError={e => { e.currentTarget.style.display = "none"; }} />
+    ) : (
+      <span style={{ width: 20, height: 20, borderRadius: "50%", background: "#0a1628", display: "inline-flex", alignItems: "center", justifyContent: "center", color: "#fff", fontSize: 10, fontWeight: 700, flexShrink: 0 }}>
+        {(name || "A").charAt(0).toUpperCase()}
+      </span>
+    )}
+    <span style={{ color: dark ? "#0a1628" : "#64748b", fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: 120 }}>{name || "Team IINM"}</span>
+  </span>
+);
 
 export default function BlogListClient({ initialPosts, pageSize }: { initialPosts: Post[]; pageSize: number }) {
   const [posts, setPosts] = useState<Post[]>(initialPosts);
@@ -131,7 +145,8 @@ export default function BlogListClient({ initialPosts, pageSize }: { initialPost
                     )}
                     <h2 style={{ fontSize: 26, fontWeight: 800, color: "#0a1628", lineHeight: 1.25, marginBottom: 12, letterSpacing: -0.4 }}>{heroPost.title}</h2>
                     <p style={{ fontSize: 15, color: "#475569", lineHeight: 1.6, marginBottom: 20 }}>{heroPost.excerpt || ""}</p>
-                    <div style={{ display: "flex", alignItems: "center", gap: 12, fontSize: 13, color: "#94a3b8" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 12, fontSize: 13, color: "#94a3b8", flexWrap: "wrap" }}>
+                      <AuthorChip avatar={heroPost.author_avatar} name={heroPost.author_name} />
                       <span>{fmt(heroPost.published_at)}</span>
                       <span>·</span>
                       <span>{heroPost.reading_time || 1} min read</span>
@@ -180,6 +195,7 @@ export default function BlogListClient({ initialPosts, pageSize }: { initialPost
                       <h3 style={{ fontSize: 16, fontWeight: 800, color: "#0a1628", lineHeight: 1.35, marginBottom: 8, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", flex: 1 }}>{p.title}</h3>
                       <p style={{ fontSize: 13, color: "#475569", lineHeight: 1.5, marginBottom: 12, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{p.excerpt || ""}</p>
                       <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "#94a3b8", marginTop: "auto" }}>
+                        <AuthorChip avatar={p.author_avatar} name={p.author_name} />
                         <span>{fmt(p.published_at)}</span>
                         <span>·</span>
                         <span>{p.reading_time || 1} min</span>

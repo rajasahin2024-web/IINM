@@ -558,7 +558,7 @@ export default function BlogSection({ initialData }: { initialData?: BlogPost[] 
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", paddingTop: 14, borderTop: "1px solid #f1f5f9" }}>
                       <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
                         {post.author_avatar ? (
-                          <img src={post.author_avatar} alt={post.author_name || ""} loading="lazy" style={{ width: 28, height: 28, borderRadius: "50%", objectFit: "cover", flexShrink: 0 }} />
+                          <img src={post.author_avatar} alt={post.author_name || ""} loading="lazy" style={{ width: 28, height: 28, borderRadius: "50%", objectFit: "cover", flexShrink: 0 }} onError={(e) => { e.currentTarget.style.display = "none"; }} />
                         ) : (
                           <div style={{ width: 28, height: 28, borderRadius: "50%", background: "#0a1628", display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", fontSize: 11, fontWeight: 700, flexShrink: 0 }}>
                             {(post.author_name || "A").charAt(0).toUpperCase()}
