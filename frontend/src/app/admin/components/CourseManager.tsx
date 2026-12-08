@@ -2433,6 +2433,11 @@ export default function CourseManager({ isInlineModal = false, onCloseInline, on
                           <FieldRow>
                             <FloatingField label="Course Title *" value={formTitle} onChange={(v: string) => { setFormTitle(v); setFormError(""); }} placeholder="e.g. The Complete Guide 2026" autoFocus />
                           </FieldRow>
+                          {formStatus === "PUBLISHED" && /(^|[-_ ])(smoke|microsmoke|smoketest)([-_ ]|$)|^(smoke|microsmoke|smoketest|test)/i.test(formTitle) && (
+                            <div style={{ fontSize: 12, fontWeight: 600, color: "#b45309", background: "#fffbeb", border: "1px solid #fcd34d", borderRadius: 6, padding: "8px 12px", marginBottom: 8 }}>
+                              ⚠️ Smoke/test courses cannot be published to production. The backend will reject this save — rename the course or keep it DRAFT.
+                            </div>
+                          )}
                           <FieldRow>
                             <FloatingField label="Description (optional)" value={formDesc} onChange={setFormDesc} placeholder="Comprehensive course overview..." isTextArea />
                           </FieldRow>
