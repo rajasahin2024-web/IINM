@@ -1946,7 +1946,7 @@ class CareerJobPost(Base):
     status              = Column(String(20), default="open")        # open/closed/draft
     is_featured         = Column(Boolean, default=False)
     is_pinned           = Column(Boolean, default=False, nullable=False)
-    tags                = Column(JSON, nullable=True, default=list) # e.g. ["Staff Nurse", "Govt Job", "ICU"]
+    tags                = Column(JSON, nullable=True, default=list) # e.g. ["AI", "EdTech", "Admissions"]
     application_type    = Column(String(20), default="internal", nullable=False) # internal (on-site modal) / external (redirect)
     external_apply_url  = Column(Text, nullable=True)               # URL if application_type == external
     created_at          = Column(DateTime(timezone=True), server_default=func.now())

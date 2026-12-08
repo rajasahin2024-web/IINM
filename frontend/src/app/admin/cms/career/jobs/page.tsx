@@ -69,10 +69,9 @@ const STATUS_TABS = ["all", "open", "closed", "draft"] as const;
 type StatusTab = (typeof STATUS_TABS)[number];
 
 const SUGGESTED_TAGS = [
-  "Govt Job", "Central Govt", "State Health", "AIIMS", "ESIC",
-  "Corporate Hospital", "Multi-Specialty", "Staff Nurse", "Critical Care",
-  "ICU", "Nursing Tutor", "Faculty", "MLT", "OT Tech", "Radiology",
-  "Full-time", "Kolkata", "West Bengal"
+  "AI", "EdTech", "Admissions", "Faculty", "Automation",
+  "Machine Learning", "Student Success", "Institutional Outreach",
+  "Full-time", "Remote", "Kolkata", "India"
 ];
 
 const EMPTY_FORM: any = {
@@ -921,7 +920,7 @@ function JobsInner() {
                   <input
                     value={form.title}
                     onChange={e => setForm({ ...form, title: e.target.value })}
-                    placeholder="e.g. Senior Staff Nurse (ICU & Critical Care)"
+                    placeholder="e.g. AI Curriculum Mentor or Admissions Counsellor"
                     style={{
                       ...inputStyle,
                       fontSize: 18,
@@ -968,12 +967,12 @@ function JobsInner() {
                 <div style={cardStyle}>
                   <div style={cardTitleStyle}>
                     <span>Key Responsibilities</span>
-                    <span style={{ fontSize: 11.5, color: "#94a3b8", fontWeight: 400 }}>Day-to-day duties & clinical/teaching deliverables</span>
+                    <span style={{ fontSize: 11.5, color: "#94a3b8", fontWeight: 400 }}>Day-to-day duties & role-specific deliverables</span>
                   </div>
                   <textarea
                     value={form.responsibilities}
                     onChange={e => setForm({ ...form, responsibilities: e.target.value })}
-                    placeholder="• Lead ICU patient monitoring and medication administration&#10;• Coordinate with senior consultants during emergency resuscitation&#10;• Maintain NABH hospital documentation and protocol adherence"
+                    placeholder="• Guide prospective learners through admissions counselling and program selection&#10;• Coordinate with academic and operations teams on learner outcomes&#10;• Maintain accurate CRM, reporting, and follow-up documentation"
                     style={{ ...textareaStyle, minHeight: 140 }}
                   />
                 </div>
@@ -987,7 +986,7 @@ function JobsInner() {
                   <textarea
                     value={form.requirements}
                     onChange={e => setForm({ ...form, requirements: e.target.value })}
-                    placeholder="• GNM or B.Sc Nursing from an INC recognized institution&#10;• Valid State Nursing Council Registration&#10;• 1+ years experience in ICU / Emergency Care preferred"
+                    placeholder="• Proven experience in education sales, counselling, teaching, or AI-enabled operations&#10;• Excellent communication and stakeholder management skills&#10;• Familiarity with AI, automation, or future-skills education preferred"
                     style={{ ...textareaStyle, minHeight: 130 }}
                   />
                 </div>
@@ -1055,7 +1054,7 @@ function JobsInner() {
                       value={tagInput}
                       onChange={e => setTagInput(e.target.value)}
                       onKeyDown={handleTagKeyDown}
-                      placeholder="Type a tag and press Enter or comma (e.g. Staff Nurse, Govt Job, ICU)..."
+                      placeholder="Type a tag and press Enter or comma (e.g. AI, EdTech, Admissions)..."
                       style={inputStyle}
                     />
                     <button
@@ -1246,7 +1245,7 @@ function JobsInner() {
                     <input
                       value={form.company_name}
                       onChange={e => setForm({ ...form, company_name: e.target.value })}
-                      placeholder="e.g. IINM or Apollo Hospitals"
+                      placeholder="e.g. IINM or an academic partner organization"
                       style={inputStyle}
                     />
                   </div>
@@ -1328,7 +1327,7 @@ function JobsInner() {
                           External Job (Redirect URL)
                         </div>
                         <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 2 }}>
-                          Clicking &quot;Apply Now&quot; redirects candidate to official external portal (e.g. AIIMS, ESIC, Railway).
+                          Clicking &quot;Apply Now&quot; redirects candidates to the official external application portal.
                         </div>
                       </div>
                     </label>
@@ -1342,7 +1341,7 @@ function JobsInner() {
                       <input
                         value={form.external_apply_url || ""}
                         onChange={e => setForm({ ...form, external_apply_url: e.target.value })}
-                        placeholder="https://aiims.edu/recruitment/apply"
+                        placeholder="https://example.com/careers/apply"
                         style={{ ...inputStyle, background: "#ffffff", borderColor: "#d8b4fe" }}
                         required
                       />

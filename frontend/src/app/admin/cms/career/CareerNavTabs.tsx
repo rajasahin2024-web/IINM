@@ -25,12 +25,12 @@ export default function CareerNavTabs({ onCreateJob, onRefresh }: CareerNavTabsP
   ];
 
   const handleSeedDefaults = async () => {
-    if (!confirm("Seed authentic sample Indian Government, Corporate Hospital, Faculty, and Paramedical categories, positions, and sample jobs?")) return;
+    if (!confirm("Seed verified IINM-aligned AI/new-media career position templates? Categories and job posts remain admin-managed.")) return;
     setSeeding(true);
     try {
       const res = await apiFetch(`${BASE_URL}/api/career/admin/seed-defaults`, { method: "POST" });
       if (res.ok) {
-        showToast("Sample Government, Corporate, and Healthcare categories seeded successfully!", "success");
+        showToast("Verified IINM-aligned career position templates seeded successfully!", "success");
         if (onRefresh) onRefresh();
         else window.location.reload();
       } else {
@@ -107,9 +107,9 @@ export default function CareerNavTabs({ onCreateJob, onRefresh }: CareerNavTabsP
             cursor: seeding ? "wait" : "pointer",
             transition: "all 0.15s",
           }}
-          title="Seed realistic Indian Government & Corporate Healthcare categories and jobs"
+          title="Seed verified IINM-aligned AI/new-media career position templates"
         >
-          <span>{seeding ? "Seeding..." : "⚡ Seed Sample Categories"}</span>
+          <span>{seeding ? "Seeding..." : "⚡ Seed Positions"}</span>
         </button>
 
         {onCreateJob && (

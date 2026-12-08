@@ -384,45 +384,14 @@ async def update_career_settings(
 #  CATEGORIES & SEEDER — Public + Admin
 # ══════════════════════════════════════════════════════
 
-def _seed_default_career_data(db: Session, force_jobs: bool = False):
-    """Seeds authentic Indian Government, Corporate Hospital, Faculty & Paramedical categories, positions, and sample jobs."""
-    default_cats = [
-        {"name": "Central & State Government Healthcare", "slug": "government-healthcare", "desc": "Official government recruitment, AIIMS, ESIC, Railway, and State Health Board vacancies.", "color": "#059669", "icon": "landmark", "order": 1},
-        {"name": "Corporate & Multi-Specialty Hospitals", "slug": "corporate-hospitals", "desc": "Positions across private corporate healthcare networks, Apollo, Fortis, and accredited hospitals.", "color": "#1d4ed8", "icon": "building", "order": 2},
-        {"name": "Nursing & Academic Faculty", "slug": "nursing-faculty", "desc": "Teaching faculty, clinical tutors, professors, and lab demonstrator openings at IINM and partner institutions.", "color": "#7c3aed", "icon": "graduation-cap", "order": 3},
-        {"name": "Paramedical & Allied Health Sciences", "slug": "paramedical-allied", "desc": "Medical laboratory, radiology, OT technology, emergency care, and dialysis technicians.", "color": "#0284c7", "icon": "activity", "order": 4},
-        {"name": "Healthcare Administration & Operations", "slug": "healthcare-administration", "desc": "Hospital operations, patient care coordination, quality assurance, and NABH compliance.", "color": "#d97706", "icon": "briefcase", "order": 5},
-        {"name": "Diagnostic & Pathology Laboratories", "slug": "diagnostic-labs", "desc": "Clinical research, sample processing, pathology centers, and molecular diagnostics.", "color": "#e11d48", "icon": "flask", "order": 6},
-    ]
-    cat_map = {}
-    for item in default_cats:
-        cat = db.query(CareerCategory).filter(CareerCategory.slug == item["slug"]).first()
-        if not cat:
-            cat = CareerCategory(
-                name=item["name"],
-                slug=item["slug"],
-                description=item["desc"],
-                badge_color=item["color"],
-                icon=item["icon"],
-                is_active=True,
-                display_order=item["order"],
-            )
-            db.add(cat)
-            db.commit()
-            db.refresh(cat)
-        cat_map[item["slug"]] = cat
-
+def _seed_default_career_data(db: Session):
+    """Seeds verified IINM-aligned AI/new-media career position templates; categories and job posts remain admin-managed."""
     default_positions = [
-        {"title": "Staff Nurse (ICU & Critical Care)", "slug": "staff-nurse-icu", "dept": "Critical Care"},
-        {"title": "Nursing Tutor & Clinical Instructor", "slug": "nursing-tutor", "dept": "Nursing Education"},
-        {"title": "Assistant Professor (Medical-Surgical)", "slug": "assistant-professor-nursing", "dept": "Academic Faculty"},
-        {"title": "Operation Theatre Technician (Senior OT Tech)", "slug": "senior-ot-technician", "dept": "Surgery & OT"},
-        {"title": "Medical Laboratory Technologist (DMLT / BMLT)", "slug": "medical-lab-technologist", "dept": "Laboratory Medicine"},
-        {"title": "Radiographer & Imaging Specialist", "slug": "radiographer-imaging-specialist", "dept": "Radiology"},
-        {"title": "Hospital Quality & NABH Coordinator", "slug": "hospital-quality-nabh-coordinator", "dept": "Administration"},
-        {"title": "Community Health Officer (CHO)", "slug": "community-health-officer", "dept": "Public Health"},
+        {"title": "Academic & Faculty", "slug": "academic-faculty", "dept": "Academics", "desc": "Teaching, mentorship and research roles across AI and Computer Science."},
+        {"title": "Sales & Business Development", "slug": "sales-business-development", "dept": "Sales & Growth", "desc": "Counseling prospective learners and driving institutional partnerships."},
+        {"title": "AI Engineering & Tech", "slug": "ai-engineering-tech", "dept": "Technology", "desc": "Building AI platforms, curriculum labs, and datasets."},
+        {"title": "Student Success & Operations", "slug": "student-success-operations", "dept": "Operations", "desc": "Delivering seamless student experiences and mentorship programs."},
     ]
-    pos_map = {}
     for p in default_positions:
         pos = db.query(CareerPosition).filter(CareerPosition.slug == p["slug"]).first()
         if not pos:
@@ -430,138 +399,21 @@ def _seed_default_career_data(db: Session, force_jobs: bool = False):
                 title=p["title"],
                 slug=p["slug"],
                 department=p["dept"],
-                description=f"Standard role template for {p['title']}",
+                description=p["desc"],
                 is_active=True,
             )
             db.add(pos)
             db.commit()
             db.refresh(pos)
-        pos_map[p["slug"]] = pos
-
-    if force_jobs or db.query(CareerJobPost).count() == 0:
-        sample_jobs = [
-            {
-                "title": "Staff Nurse (ICU & Critical Care)",
-                "slug": "staff-nurse-icu-critical-care",
-                "cat_slug": "government-healthcare",
-                "pos_slug": "staff-nurse-icu",
-                "company": "AIIMS & Partner Public Hospitals",
-                "company_logo": "",
-                "summary": "Urgent recruitment for Staff Nurses in Intensive Care and Emergency Critical Care units with attractive salary and allowances.",
-                "description": "The Indian Institute of Nursing & Paramedical is facilitating partner recruitment for Staff Nurse Grade-II positions. Selected candidates will oversee critical patient monitoring, ventilator support management, and emergency clinical administration.",
-                "requirements": "• GNM or B.Sc Nursing from an INC recognized institution\n• Active State Nursing Council Registration (WBNC or other State Council)\n• 1+ years experience in ICU / CCU / Emergency preferred (Freshers eligible for Junior grade)\n• Good communication and patient care dedication",
-                "responsibilities": "• Managing bedside critical care, vital monitoring, and medical record documentation\n• Administering medication, IV fluids, and physician-prescribed interventions\n• Collaborating with multi-disciplinary medical teams during resuscitation and procedures\n• Adhering to hospital infection control and NABH protocols",
-                "location": "Kolkata & Kalyani, West Bengal",
-                "job_type": "full_time",
-                "exp_min": 1, "exp_max": 4,
-                "sal_min": 450000, "sal_max": 750000,
-                "vacancies": 8,
-                "tags": ["Staff Nurse", "Critical Care", "ICU", "Govt Sector", "Full-time"],
-                "featured": True,
-                "app_type": "external",
-                "ext_url": "https://www.aiimskalyani.edu.in",
-            },
-            {
-                "title": "Nursing Faculty & Clinical Tutor (GNM & B.Sc)",
-                "slug": "nursing-faculty-clinical-tutor",
-                "cat_slug": "nursing-faculty",
-                "pos_slug": "nursing-tutor",
-                "company": "Indian Institute of Nursing & Paramedical",
-                "company_logo": "",
-                "summary": "Join our academic team as a Clinical Tutor and Nursing Lecturer. Teach theory and clinical skills to GNM and B.Sc Nursing batches.",
-                "description": "IINM invites passionate nursing educators to join our faculty team in Kolkata. This role combines classroom teaching, simulation lab demonstrations, and hospital clinical round supervision.",
-                "requirements": "• M.Sc Nursing or B.Sc Nursing with 2+ years of teaching/clinical experience\n• Valid Nursing Council registration\n• Strong grasp of Anatomy, Physiology, Medical-Surgical Nursing, and Pediatrics\n• Proficiency in English and Bengali",
-                "responsibilities": "• Delivering curriculum lectures, lesson plans, and clinical skills training\n• Guiding students during hospital postings and hands-on laboratory sessions\n• Conducting internal assessments, viva examinations, and student counseling\n• Contributing to college academic committee and accreditation records",
-                "location": "IINM Campus, Kolkata",
-                "job_type": "full_time",
-                "exp_min": 2, "exp_max": 6,
-                "sal_min": 420000, "sal_max": 680000,
-                "vacancies": 3,
-                "tags": ["Faculty", "Nursing Tutor", "Academic", "B.Sc Nursing", "M.Sc Nursing"],
-                "featured": True,
-            },
-            {
-                "title": "Senior Medical Laboratory Technologist (Pathology & Biochemistry)",
-                "slug": "senior-medical-lab-technologist",
-                "cat_slug": "paramedical-allied",
-                "pos_slug": "medical-lab-technologist",
-                "company": "Apollo & Diagnostic Network Partners",
-                "company_logo": "",
-                "summary": "Experienced MLT required for automated diagnostic testing, biochemistry analyzers, and quality control supervision.",
-                "description": "Diagnostic partner hiring Senior Medical Lab Technicians to operate state-of-the-art hematology and biochemistry analyzers in Kolkata. Opportunities for growth into Section Head.",
-                "requirements": "• DMLT or BMLT from a recognized state medical faculty / university\n• 1 to 3 years hands-on experience in automated analyzers\n• Knowledge of NABL documentation and calibration protocols",
-                "responsibilities": "• Sample collection, processing, and routine diagnostic testing\n• Daily calibration, internal quality control (IQC), and equipment maintenance\n• Preparing accurate diagnostic reports and managing laboratory information systems",
-                "location": "Kolkata, West Bengal",
-                "job_type": "full_time",
-                "exp_min": 1, "exp_max": 3,
-                "sal_min": 320000, "sal_max": 540000,
-                "vacancies": 4,
-                "tags": ["Paramedical", "MLT", "Pathology", "Corporate Hospital", "Hematology"],
-                "featured": False,
-            },
-            {
-                "title": "Operation Theatre Technician (Senior OT Tech)",
-                "slug": "senior-ot-technician-surgery",
-                "cat_slug": "corporate-hospitals",
-                "pos_slug": "senior-ot-technician",
-                "company": "Multi-Specialty Healthcare Partner",
-                "company_logo": "",
-                "summary": "Assisting surgical and anesthesia teams across advanced laparoscopy, general surgery, and orthopedics OT suites.",
-                "description": "Premier corporate hospital seeking certified OT Technicians to support surgical teams, sterile prep, anesthesia workstation readiness, and intra-operative equipment handling.",
-                "requirements": "• Diploma or Degree in Operation Theatre Technology (DOTT / B.Sc OTT)\n• 2+ years of surgical OT experience\n• Thorough understanding of aseptic techniques and emergency surgical protocols",
-                "responsibilities": "• Sterilization, fumigation, and readiness of OT suites and surgical instruments\n• Assisting surgeons and anesthesiologists before, during, and after surgical procedures\n• Operating suction apparatus, electrocautery, laparoscopy towers, and patient monitors",
-                "location": "Kolkata, West Bengal",
-                "job_type": "full_time",
-                "exp_min": 2, "exp_max": 5,
-                "sal_min": 300000, "sal_max": 480000,
-                "vacancies": 5,
-                "tags": ["OT Tech", "Operation Theatre", "Surgery", "Healthcare", "Full-time"],
-                "featured": False,
-            },
-        ]
-        for sj in sample_jobs:
-            if not db.query(CareerJobPost).filter(CareerJobPost.slug == sj["slug"]).first():
-                cat = cat_map.get(sj["cat_slug"])
-                pos = pos_map.get(sj["pos_slug"])
-                job = CareerJobPost(
-                    category_id=cat.id if cat else None,
-                    position_id=pos.id if pos else None,
-                    title=sj["title"],
-                    slug=sj["slug"],
-                    company_name=sj["company"],
-                    company_logo_url=sj["company_logo"],
-                    summary=sj["summary"],
-                    description=sj["description"],
-                    requirements=sj["requirements"],
-                    responsibilities=sj["responsibilities"],
-                    location=sj["location"],
-                    job_type=sj["job_type"],
-                    experience_min=sj["exp_min"],
-                    experience_max=sj["exp_max"],
-                    salary_min=sj["sal_min"],
-                    salary_max=sj["sal_max"],
-                    salary_currency="INR",
-                    vacancies=sj["vacancies"],
-                    status="open",
-                    is_featured=sj["featured"],
-                    is_pinned=sj.get("is_pinned", False),
-                    tags=sj["tags"],
-                    application_type=sj.get("app_type", "internal"),
-                    external_apply_url=sj.get("ext_url", None),
-                    published_at=datetime.utcnow(),
-                )
-                db.add(job)
-                db.commit()
 
 
 @router.post("/admin/seed-defaults")
 async def seed_career_defaults(device: str = Depends(require_device), db: Session = Depends(get_db)):
-    """Admin: Seed authentic Indian Government, Corporate Healthcare, Faculty & Paramedical categories, positions, and sample jobs."""
+    """Admin: Seed verified IINM-aligned AI/new-media career position templates. Categories and job posts remain admin-managed."""
     try:
-        _seed_default_career_data(db, force_jobs=True)
-        cache.invalidate("career_categories_public")
-        cache.invalidate("career_jobs_public")
-        return {"message": "Sample career categories, positions, and jobs successfully seeded."}
+        _seed_default_career_data(db)
+        cache.invalidate("career_positions_public")
+        return {"message": "Verified IINM-aligned career position templates successfully seeded."}
     except Exception as e:
         logger.exception("Failed to seed career defaults")
         raise HTTPException(500, f"Seeding failed: {str(e)}")

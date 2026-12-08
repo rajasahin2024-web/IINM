@@ -341,7 +341,7 @@ export default function CareerListClient({
               </h1>
               <p className="cr-hero-subtitle">
                 {settings.hero_subtitle ||
-                  "Join our teaching faculty, clinical labs, administrative operations, and healthcare partner teams. Discover open positions and advance your professional journey."}
+                  "Join our AI educators, engineers, admissions counsellors, and student-success teams. Discover open positions and help shape the future of new-media education."}
               </p>
             </div>
 
@@ -1047,7 +1047,7 @@ export default function CareerListClient({
                 {settings.open_form_subtitle || "Submit an Open Application with your CV"}
               </h2>
               <p className="cr-banner-desc">
-                We are always seeking passionate educators, healthcare specialists, academic coordinators, and laboratory mentors. Submit your resume, and our recruitment team will reach out as matching vacancies arise.
+                We are always seeking passionate AI educators, engineers, academic coordinators, admissions specialists, and operations leaders. Submit your resume, and our recruitment team will reach out as matching vacancies arise.
               </p>
             </div>
             <div className="cr-banner-right">

@@ -385,10 +385,10 @@ export default function JobDetailClient({ job }: JobDetailClientProps) {
               {/* Organization Info Card */}
               <div className="cr-detail-company-card">
                 <h4 className="cr-detail-company-name">
-                  {job.company_name || "Indian Institute of Nursing & Paramedical"}
+                  {job.company_name || "Indian Institute of New Media (IINM)"}
                 </h4>
                 <p className="cr-detail-company-desc">
-                  An academic healthcare institution committed to educational excellence, clinical training, hands-on hospital mentorship, and career readiness.
+                  An AI, automation, and future-skills institute committed to practical education, industry mentorship, and career readiness.
                 </p>
                 <Link
                   href="/about-iinm"

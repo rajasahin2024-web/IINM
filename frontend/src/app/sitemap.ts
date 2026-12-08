@@ -61,7 +61,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     serverFetch("/public/courses?limit=1000", REVALIDATE),
     serverFetch("/blogs?status=published&limit=1000", REVALIDATE),
     serverFetch("/pages/published", REVALIDATE),
-    serverFetch("/career/jobs", REVALIDATE),
+    serverFetch("/career/jobs", 0),
     serverFetch("/seo/pages", REVALIDATE),
   ]);
 
