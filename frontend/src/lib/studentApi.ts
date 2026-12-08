@@ -89,6 +89,17 @@ export function courseTypeLabel(t: CourseType): string {
   }
 }
 
+export interface StudentMaterialDocument {
+  id: number;
+  title: string;
+  description: string | null;
+  fileType: string | null;
+  sourceType: string | null;
+  fileUrl: string | null;
+  mimeType: string | null;
+  fileSize: number | null;
+}
+
 export interface StudentMaterial {
   id: number;
   title: string;
@@ -102,6 +113,10 @@ export interface StudentMaterial {
   locked: boolean;
   ebookCoverUrl: string | null;
   ebookPageCount: number | null;
+  description: string | null;
+  lessonCoverage: string | null;
+  sourceType: string | null;
+  supportingDocuments: StudentMaterialDocument[];
 }
 
 export interface StudentChapter {
@@ -674,6 +689,19 @@ function normalizeMaterial(raw: Rec): StudentMaterial {
     locked: bool(raw.locked),
     ebookCoverUrl: str(raw.ebook_cover_url),
     ebookPageCount: num(raw.ebook_page_count),
+    description: str(raw.description),
+    lessonCoverage: str(raw.lesson_coverage),
+    sourceType: str(raw.source_type),
+    supportingDocuments: (Array.isArray(raw.supporting_documents) ? raw.supporting_documents : []).map(asRec).map((d) => ({
+      id: num(d.id) ?? 0,
+      title: str(d.title) ?? "Supporting document",
+      description: str(d.description),
+      fileType: str(d.file_type),
+      sourceType: str(d.source_type),
+      fileUrl: str(d.file_url),
+      mimeType: str(d.mime_type),
+      fileSize: num(d.file_size),
+    })),
   };
 }
 

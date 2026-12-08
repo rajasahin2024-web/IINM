@@ -485,7 +485,7 @@ def course_dashboard(course_id: int, student: models.Student = Depends(require_s
 
     course = (
         db.query(models.Course)
-        .options(joinedload(models.Course.chapters).joinedload(models.Chapter.materials))
+        .options(joinedload(models.Course.chapters).joinedload(models.Chapter.materials).joinedload(models.CourseMaterial.supporting_documents))
         .filter(models.Course.id == course_id)
         .first()
     )
@@ -571,6 +571,22 @@ def course_dashboard(course_id: int, student: models.Student = Depends(require_s
                 "hls_url": None if video_locked else (rewrite_url_relative(m.hls_url) if m.hls_status == "ready" else None),
                 "hls_status": m.hls_status,
                 "youtube_url": m.youtube_url if not video_locked else None,
+                "description": m.description,
+                "lesson_coverage": m.lesson_coverage,
+                "source_type": m.source_type or "upload",
+                "supporting_documents": [] if video_locked else [
+                    {
+                        "id": d.id,
+                        "title": d.title,
+                        "description": d.description,
+                        "file_type": d.file_type,
+                        "source_type": d.source_type,
+                        "file_url": rewrite_url_relative(d.file_url),
+                        "mime_type": d.mime_type,
+                        "file_size": d.file_size,
+                    }
+                    for d in (m.supporting_documents or [])
+                ],
                 "thumbnail_url": rewrite_url_relative(m.thumbnail_url),
                 "ebook_cover_url": rewrite_url_relative(m.ebook_cover_url) if is_ebook else None,
                 "ebook_page_count": m.ebook_page_count if is_ebook else None,

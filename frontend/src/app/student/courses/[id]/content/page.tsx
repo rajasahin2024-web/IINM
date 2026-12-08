@@ -48,32 +48,67 @@ function isLocked(unlockDate: string | null, nowTs: number): boolean {
   return Number.isFinite(t) && t > nowTs;
 }
 
+function SupportingDocumentList({ m }: { m: StudentMaterial }) {
+  if (!m.supportingDocuments?.length) return null;
+  return (
+    <div className="stu-support-docs" aria-label={`Supporting documents for ${m.title}`}>
+      {m.supportingDocuments.map((doc) => {
+        const href = doc.fileUrl ? resolveAssetUrl(doc.fileUrl) : "";
+        const meta = [
+          doc.sourceType === "google_drive" ? "Google Drive" : doc.fileType || "file",
+          doc.fileSize ? `${(doc.fileSize / (1024 * 1024)).toFixed(doc.fileSize > 1024 * 1024 ? 1 : 2)} MB` : null,
+        ].filter(Boolean).join(" · ");
+        const inner = (
+          <>
+            <span className="stu-support-doc-icon" aria-hidden="true">
+              <SIcon name={doc.sourceType === "google_drive" ? "external" : "file"} size={14} />
+            </span>
+            <span className="stu-support-doc-name">{doc.title}</span>
+            <span className="stu-support-doc-meta">{meta}</span>
+            <span className="stu-support-doc-action">Open</span>
+          </>
+        );
+        return href ? (
+          <a key={doc.id} href={href} target="_blank" rel="noreferrer" className="stu-support-doc-row">
+            {inner}
+          </a>
+        ) : (
+          <div key={doc.id} className="stu-support-doc-row">{inner}</div>
+        );
+      })}
+    </div>
+  );
+}
+
 function MaterialRow({ m, courseId }: { m: StudentMaterial; courseId: number }) {
   // eBook materials open in the in-platform reader — never a file URL.
   if (isEbook(m)) {
     return (
-      <Link
-        href={`/student/courses/${courseId}/ebook?material=${m.id}`}
-        className="stu-material-row stu-material-ebook"
-      >
-        <span className="stu-material-icon" aria-hidden="true">
-          <SIcon name="book-open" size={17} />
-        </span>
-        <span className="stu-material-name">{m.title}</span>
-        <span className="stu-material-type">
-          eBook{m.ebookPageCount ? ` · ${m.ebookPageCount}p` : ""}
-        </span>
-        <span className="stu-material-cta">Read</span>
-        {m.isCompleted && (
-          <span className="stu-material-done" aria-label="Completed">
-            <SIcon name="check-circle" size={18} />
+      <div className="stu-material-wrap">
+        <Link
+          href={`/student/courses/${courseId}/ebook?material=${m.id}`}
+          className="stu-material-row stu-material-ebook"
+        >
+          <span className="stu-material-icon" aria-hidden="true">
+            <SIcon name="book-open" size={17} />
           </span>
-        )}
-      </Link>
+          <span className="stu-material-name">{m.title}</span>
+          <span className="stu-material-type">
+            eBook{m.ebookPageCount ? ` · ${m.ebookPageCount}p` : ""}
+          </span>
+          <span className="stu-material-cta">Read</span>
+          {m.isCompleted && (
+            <span className="stu-material-done" aria-label="Completed">
+              <SIcon name="check-circle" size={18} />
+            </span>
+          )}
+        </Link>
+        <SupportingDocumentList m={m} />
+      </div>
     );
   }
 
-  // ebook_video gate — locked recorded videos never expose a stream URL.
+  // ebook_video gate — locked recorded videos never expose a stream URL or attachments.
   if (m.locked) {
     return (
       <div className="stu-material-row stu-material-locked" aria-disabled="true">
@@ -93,7 +128,9 @@ function MaterialRow({ m, courseId }: { m: StudentMaterial; courseId: number }) 
         <SIcon name={materialIcon(m.fileType)} size={17} />
       </span>
       <span className="stu-material-name">{m.title}</span>
-      <span className="stu-material-type">{m.fileType ?? "file"}</span>
+      <span className="stu-material-type">
+        {m.sourceType === "google_drive" ? "drive" : m.fileType ?? "file"}
+      </span>
       {m.isCompleted && (
         <span className="stu-material-done" aria-label="Completed">
           <SIcon name="check-circle" size={18} />
@@ -101,12 +138,17 @@ function MaterialRow({ m, courseId }: { m: StudentMaterial; courseId: number }) 
       )}
     </>
   );
-  return href ? (
-    <a href={href} target="_blank" rel="noreferrer" className="stu-material-row">
-      {inner}
-    </a>
-  ) : (
-    <div className="stu-material-row">{inner}</div>
+  return (
+    <div className="stu-material-wrap">
+      {href ? (
+        <a href={href} target="_blank" rel="noreferrer" className="stu-material-row">
+          {inner}
+        </a>
+      ) : (
+        <div className="stu-material-row">{inner}</div>
+      )}
+      <SupportingDocumentList m={m} />
+    </div>
   );
 }
 

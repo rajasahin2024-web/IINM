@@ -1,8 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Query, Header, BackgroundTasks, Request
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 from sqlalchemy import func
 from typing import List, Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from datetime import datetime
 import os
 import uuid
@@ -10,6 +10,8 @@ import shutil
 import logging
 import tempfile
 import subprocess
+import re
+from urllib.parse import urlparse, parse_qs
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -33,6 +35,112 @@ BLOCKED_EXTENSIONS = {
     ".sh", ".bat", ".cmd", ".ps1", ".exe", ".dll", ".so",
     ".xml",  # can trigger SSRF in some parsers
 }
+
+def _safe_http_url(url: str) -> str:
+    """Return a stripped http(s) URL or raise a 400 validation error."""
+    value = (url or "").strip()
+    parsed = urlparse(value)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise HTTPException(status_code=400, detail="Enter a valid http(s) URL")
+    return value
+
+
+def validate_youtube_url(url: str) -> str:
+    """Validate a YouTube watch/share/embed/shorts URL without requiring the YouTube API.
+
+    Private and unlisted videos use the same URL shape as public videos. We do not
+    call YouTube or require credentials; access is still controlled by YouTube when
+    the student opens the link/embed.
+    """
+    value = _safe_http_url(url)
+    parsed = urlparse(value)
+    host = parsed.netloc.lower().split(":", 1)[0]
+    valid_host = host in {
+        "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
+        "youtu.be", "www.youtu.be", "youtube-nocookie.com", "www.youtube-nocookie.com",
+    }
+    if not valid_host:
+        raise HTTPException(status_code=400, detail="Enter a valid YouTube link")
+    video_id = None
+    if host.endswith("youtu.be"):
+        video_id = parsed.path.strip("/").split("/")[0]
+    elif parsed.path == "/watch":
+        video_id = (parse_qs(parsed.query).get("v") or [None])[0]
+    else:
+        match = re.match(r"^/(embed|shorts|live)/([^/?#]+)", parsed.path)
+        if match:
+            video_id = match.group(2)
+    if not video_id or not re.match(r"^[A-Za-z0-9_-]{6,20}$", video_id):
+        raise HTTPException(status_code=400, detail="Enter a valid YouTube video link")
+    return value
+
+
+def validate_google_drive_url(url: str) -> str:
+    """Validate a Google Drive/Docs sharing link. This is a no-integration path:
+    the link is stored as provided and no Google credential or API is required."""
+    value = _safe_http_url(url)
+    parsed = urlparse(value)
+    host = parsed.netloc.lower().split(":", 1)[0]
+    if host not in {"drive.google.com", "docs.google.com"}:
+        raise HTTPException(status_code=400, detail="Enter a valid Google Drive or Google Docs link")
+    if not parsed.path or parsed.path == "/":
+        raise HTTPException(status_code=400, detail="Enter a link to a specific Google Drive file")
+    return value
+
+
+def detect_file_type(filename: str, content_type: str = "") -> str:
+    ext = os.path.splitext(filename or "")[1].lower()
+    ctype = (content_type or "").lower()
+    if ext in [".mp4", ".mov", ".avi", ".mkv", ".webm"] or ctype.startswith("video/"):
+        return "video"
+    if ext == ".pdf" or ctype == "application/pdf":
+        return "pdf"
+    if ext in [".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg"] or ctype.startswith("image/"):
+        return "image"
+    return "document"
+
+
+def video_pipeline_status(db: Session) -> dict:
+    """Admin-facing preflight state for direct-video streaming/transcoding."""
+    from hls.ffmpeg_check import get_ffmpeg_status
+
+    ffmpeg = get_ffmpeg_status()
+    r2_settings = db.query(models.R2Settings).first()
+    storage_configured = bool(
+        r2_settings and r2_settings.is_active and r2_settings.account_id
+        and r2_settings.access_key_id and r2_settings.secret_access_key and r2_settings.bucket_name
+    )
+    public_url_configured = bool(r2_settings and (r2_settings.public_url or "").strip())
+    hls_enabled = bool(r2_settings and r2_settings.hls_enabled)
+    issues = []
+    if not ffmpeg["installed"]:
+        issues.append("FFmpeg is not installed on the API server")
+    if not storage_configured:
+        issues.append("Cloudflare R2 storage is not fully configured or active")
+    if not public_url_configured:
+        issues.append("R2 public URL is missing")
+    if not hls_enabled:
+        issues.append("HLS transcoding is disabled in R2 settings")
+    available = not issues
+    if available:
+        action = "Video streaming pipeline is ready. Uploads will be transcoded in the background."
+    elif not ffmpeg["installed"]:
+        action = ffmpeg["install_hint"]
+    elif not storage_configured or not public_url_configured:
+        action = "Open Settings, Cloud Storage (R2), complete the storage configuration, then retry the video upload."
+    else:
+        action = "Open Settings, Cloud Storage (R2) and enable HLS transcoding, then retry the video upload."
+    return {
+        "available": available,
+        "ffmpeg_installed": ffmpeg["installed"],
+        "ffmpeg_version": ffmpeg["version"],
+        "ffmpeg_install_hint": ffmpeg["install_hint"],
+        "storage_configured": storage_configured,
+        "public_url_configured": public_url_configured,
+        "hls_enabled": hls_enabled,
+        "issues": issues,
+        "recommended_action": action,
+    }
 
 def _require_approved_device(
     x_device_token: Optional[str] = Header(None, alias="X-Device-Token"),
@@ -257,12 +365,33 @@ def _transcode_video_hls_background(material_id: int, source_key: str):
 
 # ─── SCHEMAS ──────────────────────────────────────────────────────────────────
 
+class MaterialDocumentResponse(BaseModel):
+    id: int
+    material_id: int
+    title: str
+    description: Optional[str] = None
+    file_type: str = "document"
+    source_type: str = "upload"
+    file_url: Optional[str] = None
+    file_key: Optional[str] = None
+    mime_type: Optional[str] = None
+    file_size: Optional[int] = None
+    order_position: int = 0
+    created_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
 class MaterialResponse(BaseModel):
     id: int
     title: str
     description: Optional[str] = None
+    lesson_coverage: Optional[str] = None
     tags: Optional[str] = None
     file_type: str
+    source_type: str = "upload"
+    supporting_documents: List[MaterialDocumentResponse] = Field(default_factory=list)
     file_url: Optional[str] = None
     hls_url: Optional[str] = None
     hls_status: Optional[str] = None
@@ -301,20 +430,36 @@ def get_all_tags(device: str = Depends(require_device), db: Session = Depends(ge
 @router.get("/materials", response_model=List[MaterialResponse])
 def get_all_materials(
     file_type: Optional[str] = Query(None),
+    source_type: Optional[str] = Query(None),
     search:    Optional[str] = Query(None),
     tag:       Optional[str] = Query(None),
     device: str = Depends(require_device),
     db: Session = Depends(get_db)
 ):
     """Global content library — no course filter required."""
-    query = db.query(models.CourseMaterial)
+    query = db.query(models.CourseMaterial).options(selectinload(models.CourseMaterial.supporting_documents))
     if file_type and file_type != "all":
         query = query.filter(models.CourseMaterial.file_type == file_type)
+    if source_type and source_type != "all":
+        query = query.filter(models.CourseMaterial.source_type == source_type)
     if search:
-        query = query.filter(models.CourseMaterial.title.ilike(f"%{search}%"))
+        pattern = f"%{search}%"
+        query = query.filter(
+            (models.CourseMaterial.title.ilike(pattern))
+            | (models.CourseMaterial.description.ilike(pattern))
+            | (models.CourseMaterial.lesson_coverage.ilike(pattern))
+        )
     if tag:
         query = query.filter(models.CourseMaterial.tags.ilike(f"%{tag}%"))
     return query.order_by(models.CourseMaterial.order_position.asc(), models.CourseMaterial.id.desc()).all()
+
+
+
+
+@router.get("/materials/video-pipeline-status")
+def get_video_pipeline_status(device: str = Depends(require_device), db: Session = Depends(get_db)):
+    """Preflight streaming/transcoding availability before a direct video upload."""
+    return video_pipeline_status(db)
 
 
 # ─── Presigned Direct-to-R2 Upload ────────────────────────────────────────────
@@ -688,8 +833,10 @@ async def generate_ai_thumbnail(
 async def upload_material(
     title:       str                    = Form(...),
     description: Optional[str]          = Form(None),
+    lesson_coverage: Optional[str]      = Form(None),
     tags:        Optional[str]          = Form(None),
     youtube_url: Optional[str]          = Form(None),
+    google_drive_url: Optional[str]     = Form(None),
     file_url:    Optional[str]          = Form(None),   # presigned-flow: R2 public URL of an already-uploaded object
     file_key:    Optional[str]          = Form(None),   # presigned-flow: R2 object key
     is_ebook:    bool                   = Form(False),  # private eBook upload (PDF only — never a public URL)
@@ -714,10 +861,22 @@ async def upload_material(
     file_size     = None
     thumbnail_url = None
     hls_status    = None
+    hls_error     = None
+    source_type   = "upload"
     source_key    = None   # R2 key of the source video, when HLS transcode should run
     content       = None   # raw bytes, only in multipart fallback mode
     ebook_key     = None   # private storage key for eBook materials
     ebook_cover_url = None
+
+    if not is_ebook:
+        source_count = sum([
+            bool(youtube_url and youtube_url.strip()),
+            bool(google_drive_url and google_drive_url.strip()),
+            bool(file_key and file_url),
+            bool(file),
+        ])
+        if source_count != 1:
+            raise HTTPException(status_code=400, detail="Choose exactly one material source: file upload, YouTube link, or Google Drive link")
 
     if is_ebook:
         # ── Private eBook path — bytes never get a public URL ──────────
@@ -758,6 +917,13 @@ async def upload_material(
 
     elif youtube_url and youtube_url.strip():
         file_type = "youtube"
+        source_type = "youtube"
+        youtube_url = validate_youtube_url(youtube_url)
+
+    elif google_drive_url and google_drive_url.strip():
+        file_type = "document"
+        source_type = "google_drive"
+        file_url_out = validate_google_drive_url(google_drive_url)
 
     elif file_key and file_url:
         # ── Presigned flow: verify the browser-uploaded object ─────
@@ -876,9 +1042,16 @@ async def upload_material(
     max_position = db.query(func.max(models.CourseMaterial.order_position)).scalar() or 0
     next_position = max_position + 1
 
-    # Videos with an R2 source will be transcoded in the background
-    if file_type == "video" and source_key:
+    # Videos with an R2 source are transcoded only when the streaming pipeline is healthy.
+    pipeline = video_pipeline_status(db) if file_type == "video" else None
+    if file_type == "video" and source_key and pipeline and pipeline["available"]:
         hls_status = "pending"
+    elif file_type == "video":
+        hls_status = "failed"
+        if pipeline and pipeline["issues"]:
+            hls_error = "; ".join(pipeline["issues"])
+        elif not source_key:
+            hls_error = "Streaming storage is unavailable; the original video remains playable directly"
 
     parsed_toc = None
     if ebook_toc:
@@ -891,12 +1064,13 @@ async def upload_material(
             raise HTTPException(status_code=400, detail="ebook_toc must be a JSON array")
 
     material = models.CourseMaterial(
-        title=title, description=description, tags=clean_tags,
-        file_type=file_type, file_url=file_url_out,
+        title=title, description=description, lesson_coverage=lesson_coverage, tags=clean_tags,
+        file_type=file_type, source_type=source_type, file_url=file_url_out,
         youtube_url=youtube_url.strip() if youtube_url else None,
         thumbnail_url=thumbnail_url, file_size=file_size,
         order_position=next_position,
         hls_status=hls_status,
+        hls_error=hls_error,
         ebook_file_key=ebook_key,
         ebook_cover_url=ebook_cover_url,
         ebook_toc=parsed_toc,
@@ -907,7 +1081,7 @@ async def upload_material(
     db.refresh(material)
 
     # ── Trigger silent HLS transcoding in background (videos on R2 only) ──
-    if background_tasks and file_type == "video" and source_key:
+    if background_tasks and file_type == "video" and source_key and hls_status == "pending":
         background_tasks.add_task(
             _transcode_video_hls_background,
             material_id=material.id,
@@ -922,7 +1096,10 @@ async def update_material(
     material_id: int,
     title:       str           = Form(...),
     description: Optional[str] = Form(None),
+    lesson_coverage: Optional[str] = Form(None),
     tags:        Optional[str] = Form(None),
+    youtube_url: Optional[str] = Form(None),
+    google_drive_url: Optional[str] = Form(None),
     file_url:    Optional[str] = Form(None),   # presigned-flow: replacement file already in R2
     file_key:    Optional[str] = Form(None),
     is_ebook:    bool          = Form(False),  # private eBook replacement (PDF only)
@@ -942,6 +1119,23 @@ async def update_material(
 
     mat.title       = title
     mat.description = description
+    mat.lesson_coverage = lesson_coverage
+    if youtube_url and youtube_url.strip():
+        mat.youtube_url = validate_youtube_url(youtube_url)
+        mat.file_type = "youtube"
+        mat.source_type = "youtube"
+        mat.file_url = None
+        mat.hls_url = None
+        mat.hls_status = None
+        mat.hls_error = None
+    elif google_drive_url and google_drive_url.strip():
+        mat.file_url = validate_google_drive_url(google_drive_url)
+        mat.file_type = "document"
+        mat.source_type = "google_drive"
+        mat.youtube_url = None
+        mat.hls_url = None
+        mat.hls_status = None
+        mat.hls_error = None
     if tags is not None:
         parts   = [t.strip().lstrip("#").lower() for t in tags.replace(",", " ").split() if t.strip()]
         mat.tags = ",".join(dict.fromkeys(parts)) if parts else None
@@ -1114,16 +1308,25 @@ async def update_material(
         mat.file_url = new_file_url
         mat.file_size = new_file_size
         mat.file_type = new_file_type
+        mat.source_type = "upload"
         mat.youtube_url = None
         mat.hls_url = None
         mat.hls_error = None
-        mat.hls_status = "pending" if new_file_type == "video" else None
+        if new_file_type == "video":
+            pipeline = video_pipeline_status(db)
+            if pipeline["available"]:
+                mat.hls_status = "pending"
+            else:
+                mat.hls_status = "failed"
+                mat.hls_error = "; ".join(pipeline["issues"])
+        else:
+            mat.hls_status = None
 
     db.commit()
     db.refresh(mat)
 
     # ── Re-transcode the replacement video in the background ──
-    if background_tasks and new_source_key and mat.file_type == "video":
+    if background_tasks and new_source_key and mat.file_type == "video" and mat.hls_status == "pending":
         background_tasks.add_task(
             _transcode_video_hls_background,
             material_id=mat.id,
@@ -1131,6 +1334,217 @@ async def update_material(
         )
 
     return mat
+
+
+
+# ─── Supporting Documents ─────────────────────────────────────────────────────
+
+def _get_material_or_404(db: Session, material_id: int) -> models.CourseMaterial:
+    mat = db.query(models.CourseMaterial).filter(models.CourseMaterial.id == material_id).first()
+    if not mat:
+        raise HTTPException(status_code=404, detail="Material not found")
+    return mat
+
+
+def _delete_document_storage(db: Session, doc: models.CourseMaterialDocument) -> None:
+    """Best-effort removal of a managed supporting-document object."""
+    if not doc.file_key or doc.source_type != "upload":
+        return
+    s3, r2 = _get_r2_client(db)
+    if s3 and r2 and doc.file_key.startswith(R2_MATERIALS_PREFIX):
+        try:
+            s3.delete_object(Bucket=r2.bucket_name, Key=doc.file_key)
+        except Exception as e:
+            logging.warning(f"Failed to delete supporting document {doc.file_key}: {e}")
+        return
+    local_path = doc.file_key
+    if local_path.startswith("local/"):
+        local_path = local_path[len("local/"):]
+    if os.path.exists(local_path):
+        try:
+            os.remove(local_path)
+        except OSError:
+            pass
+
+
+async def _store_supporting_upload(
+    db: Session,
+    file: UploadFile,
+) -> tuple[str, str, int, str, str]:
+    """Store a supporting document and return (file_url, file_key, size, mime, type)."""
+    filename = file.filename or "document"
+    ext = os.path.splitext(filename)[1].lower()
+    if ext in BLOCKED_EXTENSIONS:
+        raise HTTPException(status_code=400, detail=f"File type '{ext}' is not allowed for security reasons.")
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Supporting document is empty")
+    if len(content) > MAX_FILE_SIZE_BYTES:
+        raise HTTPException(status_code=413, detail="File too large. Maximum allowed size is 500 MB.")
+    mime = file.content_type or "application/octet-stream"
+    file_type = detect_file_type(filename, mime)
+    unique_name = f"{uuid.uuid4()}{ext}"
+    s3, r2 = _get_r2_client(db)
+    if s3 and r2 and (r2.public_url or "").strip():
+        key = f"{R2_MATERIALS_PREFIX}supporting/{unique_name}"
+        s3.put_object(Bucket=r2.bucket_name, Key=key, Body=content, ContentType=mime)
+        return f"{r2.public_url.rstrip('/')}/{key}", key, len(content), mime, file_type
+    os.makedirs(f"{UPLOAD_DIR}/supporting", exist_ok=True)
+    rel_path = f"{UPLOAD_DIR}/supporting/{unique_name}"
+    with open(rel_path, "wb") as buf:
+        buf.write(content)
+    return f"{BASE_URL}/{rel_path}", f"local/{rel_path}", len(content), mime, file_type
+
+
+@router.get("/materials/{material_id}/documents", response_model=List[MaterialDocumentResponse])
+def list_material_documents(
+    material_id: int,
+    device: str = Depends(require_device),
+    db: Session = Depends(get_db),
+):
+    _get_material_or_404(db, material_id)
+    return db.query(models.CourseMaterialDocument).filter(
+        models.CourseMaterialDocument.material_id == material_id
+    ).order_by(models.CourseMaterialDocument.order_position.asc(), models.CourseMaterialDocument.id.asc()).all()
+
+
+@router.post("/materials/{material_id}/documents", response_model=MaterialDocumentResponse)
+async def create_material_document(
+    material_id: int,
+    title: str = Form(...),
+    description: Optional[str] = Form(None),
+    external_url: Optional[str] = Form(None),
+    source_type: str = Form("upload"),
+    file_url: Optional[str] = Form(None),
+    file_key: Optional[str] = Form(None),
+    file: Optional[UploadFile] = File(None),
+    device: str = Depends(require_device),
+    db: Session = Depends(get_db),
+):
+    _get_material_or_404(db, material_id)
+    title = title.strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="Document title is required")
+
+    out_url = None
+    out_key = None
+    out_size = None
+    out_mime = None
+    out_type = "document"
+    out_source = "upload"
+
+    if external_url and external_url.strip():
+        host = urlparse(external_url.strip()).netloc.lower().split(":", 1)[0]
+        if source_type == "google_drive" or host in {"drive.google.com", "docs.google.com"}:
+            out_url = validate_google_drive_url(external_url)
+            out_source = "google_drive"
+        else:
+            out_url = _safe_http_url(external_url)
+            out_source = "external"
+        out_type = detect_file_type(urlparse(out_url).path, "")
+    elif file_key and file_url:
+        if not file_key.startswith(R2_MATERIALS_PREFIX):
+            raise HTTPException(status_code=400, detail="Invalid storage key")
+        ext = os.path.splitext(file_key)[1].lower()
+        if ext in BLOCKED_EXTENSIONS:
+            raise HTTPException(status_code=400, detail=f"File type '{ext}' is not allowed for security reasons.")
+        s3, r2 = _get_r2_client(db)
+        if not s3 or not r2:
+            raise HTTPException(status_code=503, detail="Storage is not configured")
+        try:
+            head = s3.head_object(Bucket=r2.bucket_name, Key=file_key)
+        except Exception:
+            raise HTTPException(status_code=400, detail="Uploaded document not found in storage. Please retry the upload.")
+        out_size = head.get("ContentLength")
+        if out_size and out_size > MAX_FILE_SIZE_BYTES:
+            raise HTTPException(status_code=413, detail="File too large. Maximum allowed size is 500 MB.")
+        out_mime = head.get("ContentType") or "application/octet-stream"
+        out_url = file_url
+        out_key = file_key
+        out_type = detect_file_type(file_key, out_mime)
+    elif file is not None:
+        out_url, out_key, out_size, out_mime, out_type = await _store_supporting_upload(db, file)
+    else:
+        raise HTTPException(status_code=400, detail="Upload a document file or provide an external link")
+
+    max_position = db.query(func.max(models.CourseMaterialDocument.order_position)).filter(
+        models.CourseMaterialDocument.material_id == material_id
+    ).scalar() or 0
+    doc = models.CourseMaterialDocument(
+        material_id=material_id,
+        title=title,
+        description=description,
+        file_type=out_type,
+        source_type=out_source,
+        file_url=out_url,
+        file_key=out_key,
+        mime_type=out_mime,
+        file_size=out_size,
+        order_position=max_position + 1,
+    )
+    db.add(doc)
+    db.commit()
+    db.refresh(doc)
+    return doc
+
+
+@router.put("/materials/{material_id}/documents/{document_id}", response_model=MaterialDocumentResponse)
+async def update_material_document(
+    material_id: int,
+    document_id: int,
+    title: str = Form(...),
+    description: Optional[str] = Form(None),
+    external_url: Optional[str] = Form(None),
+    device: str = Depends(require_device),
+    db: Session = Depends(get_db),
+):
+    _get_material_or_404(db, material_id)
+    doc = db.query(models.CourseMaterialDocument).filter(
+        models.CourseMaterialDocument.id == document_id,
+        models.CourseMaterialDocument.material_id == material_id,
+    ).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Supporting document not found")
+    title = title.strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="Document title is required")
+    doc.title = title
+    doc.description = description
+    if external_url is not None and external_url.strip():
+        host = urlparse(external_url.strip()).netloc.lower().split(":", 1)[0]
+        if doc.source_type == "google_drive" or host in {"drive.google.com", "docs.google.com"}:
+            doc.file_url = validate_google_drive_url(external_url)
+            doc.source_type = "google_drive"
+        else:
+            doc.file_url = _safe_http_url(external_url)
+            if doc.source_type == "upload":
+                doc.source_type = "external"
+        doc.file_key = None
+        doc.file_size = None
+        doc.mime_type = None
+    db.commit()
+    db.refresh(doc)
+    return doc
+
+
+@router.delete("/materials/{material_id}/documents/{document_id}")
+def delete_material_document(
+    material_id: int,
+    document_id: int,
+    device: str = Depends(require_device),
+    db: Session = Depends(get_db),
+):
+    _get_material_or_404(db, material_id)
+    doc = db.query(models.CourseMaterialDocument).filter(
+        models.CourseMaterialDocument.id == document_id,
+        models.CourseMaterialDocument.material_id == material_id,
+    ).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Supporting document not found")
+    _delete_document_storage(db, doc)
+    db.delete(doc)
+    db.commit()
+    return {"message": "Deleted"}
 
 
 @router.delete("/materials/{material_id}")
@@ -1195,6 +1609,10 @@ def delete_material(
     # ── Private eBook object (never had a public URL) ──
     if mat.ebook_file_key:
         ebook_storage.delete_ebook_file(db, mat.ebook_file_key)
+
+    # Managed supporting-document objects are removed before the row cascade.
+    for doc in list(mat.supporting_documents):
+        _delete_document_storage(db, doc)
 
     db.delete(mat)
     db.commit()
@@ -1261,6 +1679,12 @@ def _classify_r2_objects(db: Session):
     ).all()
 
     referenced_keys: set[str] = set()
+    for (doc_key,) in db.query(models.CourseMaterialDocument.file_key).filter(
+        models.CourseMaterialDocument.file_key.isnot(None)
+    ).all():
+        if doc_key:
+            referenced_keys.add(doc_key)
+
     referenced_hls_prefixes: set[str] = set()
     redundant_source_keys: dict[str, dict] = {}   # key -> material info
     for m in materials:

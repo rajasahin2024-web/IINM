@@ -226,7 +226,9 @@ class CourseMaterial(Base):
     description  = Column(Text, nullable=True)
     tags         = Column(Text, nullable=True)
     file_type    = Column(String(50))          # video | pdf | image | document | youtube
-    file_url     = Column(Text, nullable=True)  # uploaded file URL
+    source_type  = Column(String(30), nullable=True, default="upload", server_default="upload")  # upload | youtube | google_drive
+    lesson_coverage = Column(Text, nullable=True)  # topics / lessons taught in this material
+    file_url     = Column(Text, nullable=True)  # uploaded file URL or external Drive link
     hls_url      = Column(Text, nullable=True)  # HLS master playlist URL (adaptive bitrate)
     hls_status   = Column(String(20), nullable=True)  # pending | processing | ready | failed
     hls_error    = Column(Text, nullable=True)  # last transcode error summary
@@ -247,10 +249,37 @@ class CourseMaterial(Base):
     updated_at   = Column(DateTime(timezone=True), onupdate=func.now())
     
     chapters     = relationship("Chapter", secondary=topic_materials, back_populates="materials")
+    supporting_documents = relationship(
+        "CourseMaterialDocument",
+        back_populates="material",
+        cascade="all, delete-orphan",
+        order_by="CourseMaterialDocument.order_position.asc(), CourseMaterialDocument.id.asc()",
+    )
 
     @property
     def has_ebook_file(self) -> bool:
         return bool(self.ebook_file_key)
+
+
+class CourseMaterialDocument(Base):
+    """Downloadable supporting file or external document attached to a material."""
+    __tablename__ = "course_material_documents"
+
+    id             = Column(Integer, primary_key=True, index=True)
+    material_id    = Column(Integer, ForeignKey("course_materials.id"), nullable=False, index=True)
+    title          = Column(String(255), nullable=False)
+    description    = Column(Text, nullable=True)
+    file_type      = Column(String(50), nullable=False, default="document", server_default="document")
+    source_type    = Column(String(30), nullable=False, default="upload", server_default="upload")  # upload | google_drive | external
+    file_url       = Column(Text, nullable=True)   # public object URL or external link
+    file_key       = Column(String(500), nullable=True)  # R2/local object key for managed uploads
+    mime_type      = Column(String(150), nullable=True)
+    file_size      = Column(Integer, nullable=True)
+    order_position = Column(Integer, default=0, server_default="0")
+    created_at     = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at     = Column(DateTime(timezone=True), onupdate=func.now())
+
+    material       = relationship("CourseMaterial", back_populates="supporting_documents")
 
 
 class ChapterLiveClass(Base):

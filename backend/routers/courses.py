@@ -1741,6 +1741,8 @@ def get_chapter_materials(chapter_id: int, device: str = Depends(require_device)
             "description": r["description"],
             "tags": r["tags"],
             "file_type": r["file_type"],
+            "source_type": r.get("source_type") or ("youtube" if r["youtube_url"] else "upload"),
+            "lesson_coverage": r.get("lesson_coverage"),
             "file_url": r["file_url"],
             "youtube_url": r["youtube_url"],
             "thumbnail_url": r["thumbnail_url"],
@@ -1869,6 +1871,7 @@ def create_and_link_material(
         description=data.description,
         tags=data.tags,
         file_type=file_type,
+        source_type="youtube" if data.youtube_url and data.youtube_url.strip() else "upload",
         file_url=None,
         youtube_url=data.youtube_url.strip() if data.youtube_url else None,
         order_position=max_position + 1,
@@ -1925,6 +1928,8 @@ def update_material_json(
     if data.youtube_url is not None:
         mat.youtube_url = data.youtube_url.strip() if data.youtube_url.strip() else None
         mat.file_type = "youtube" if mat.youtube_url else mat.file_type
+        if mat.youtube_url:
+            mat.source_type = "youtube"
     if data.tags is not None:
         mat.tags = data.tags
     if data.ebook_file_key is not None:

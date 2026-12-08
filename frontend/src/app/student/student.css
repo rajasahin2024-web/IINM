@@ -836,6 +836,51 @@
   letter-spacing: 0.4px;
   flex-shrink: 0;
 }
+/* Supporting documents nested under a course material */
+.stu-material-wrap { border-bottom: 1px solid #f1f5f9; }
+.stu-material-wrap .stu-material-row { border-bottom: none; }
+.stu-support-docs {
+  padding: 0 12px 8px 52px;
+  display: grid;
+  gap: 4px;
+  background: #fff;
+}
+.stu-support-doc-row {
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #334155;
+  text-decoration: none;
+  font-size: 12px;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.stu-support-doc-row:hover { background: #f1f5f9; border-color: #cbd5e1; }
+.stu-support-doc-icon { color: #64748b; display: flex; flex-shrink: 0; }
+.stu-support-doc-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.stu-support-doc-meta {
+  color: #94a3b8;
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.35px;
+  flex-shrink: 0;
+}
+.stu-support-doc-action { color: #2563eb; font-size: 11px; font-weight: 650; flex-shrink: 0; }
+@media (max-width: 640px) {
+  .stu-support-docs { padding-left: 12px; }
+  .stu-support-doc-meta { display: none; }
+}
+
 
 /* Payment card in dashboard */
 

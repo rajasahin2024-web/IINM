@@ -2,22 +2,38 @@
 import { apiFetch } from "@/lib/apiFetch";
 import React, { useEffect, useState, useCallback, useRef, Fragment } from "react";
 import { API_BASE_URL, resolveAssetUrl } from "@/lib/config";
-import { uploadDirect } from "@/lib/uploadDirect";
 import HlsVideoPlayer from "../../courses/[slug]/HlsVideoPlayer";
 import R2FileManager from "./R2FileManager";
-import UploadModal from "./UploadModal";
+import AddMaterialModal, { presignAndUpload } from "./AddMaterialModal";
 import EbookUploadModal from "./EbookUploadModal";
 import AdminPdfPreview from "./AdminPdfPreview";
 import { useToast } from "./ToastProvider";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
+interface MaterialDocument {
+  id: number;
+  material_id: number;
+  title: string;
+  description: string | null;
+  file_type: string;
+  source_type: string;
+  file_url: string | null;
+  file_key: string | null;
+  mime_type: string | null;
+  file_size: number | null;
+  order_position: number;
+}
+
 interface Material {
   id: number;
   title: string;
   description: string | null;
+  lesson_coverage?: string | null;
   tags: string | null;
   file_type: "video" | "pdf" | "image" | "document" | "youtube" | "ebook";
+  source_type?: "upload" | "youtube" | "google_drive" | string;
+  supporting_documents?: MaterialDocument[];
   file_url: string | null;
   hls_url: string | null;
   hls_status: string | null;
@@ -33,8 +49,7 @@ interface Material {
   created_at: string;
 }
 
-type FilterType = "all" | "video" | "youtube" | "pdf" | "image" | "document" | "ebook";
-type VideoMode = "upload" | "youtube";
+type FilterType = "all" | "video" | "youtube" | "drive" | "pdf" | "image" | "document" | "ebook";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -65,6 +80,12 @@ function getYouTubeThumbnail(url: string): string | null {
   return id ? `https://img.youtube.com/vi/${id}/hqdefault.jpg` : null;
 }
 
+function getDrivePreviewUrl(url: string): string {
+  const fileMatch = url.match(/\/file\/d\/([A-Za-z0-9_-]+)/);
+  if (fileMatch) return `https://drive.google.com/file/d/${fileMatch[1]}/preview`;
+  return url;
+}
+
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
 function TypeBadge({ type }: { type: string }) {
@@ -75,6 +96,7 @@ function TypeBadge({ type }: { type: string }) {
     image:    { bg: "#d1fae5", color: "#059669", label: "IMAGE" },
     document: { bg: "#dbeafe", color: "#2563eb", label: "DOC" },
     ebook:    { bg: "#f5f3ff", color: "#7c3aed", label: "EBOOK" },
+  drive:    { bg: "#ecfeff", color: "#0891b2", label: "DRIVE" },
   };
   const c = cfg[type] || { bg: "#f1f5f9", color: "#64748b", label: type.toUpperCase() };
   return (
@@ -281,104 +303,102 @@ function MaterialCard({
     setMenuOpen(false);
   };
 
+  const displayType = material.source_type === "google_drive" ? "drive" : material.file_type;
   const meta = [
-    material.file_type.toUpperCase(),
     material.file_size ? formatBytes(material.file_size) : null,
-    material.file_type === "ebook" && material.ebook_page_count ? `${material.ebook_page_count} pages` : null,
-    material.file_type === "ebook" && Array.isArray(material.ebook_toc) && material.ebook_toc.length > 0 ? `${material.ebook_toc.length} chapters` : null,
-    material.file_type === "ebook" && !material.has_ebook_file ? "no file attached" : null,
-  ].filter(Boolean).join(" • ");
-  
+    material.file_type === "ebook" && material.ebook_page_count ? `${material.ebook_page_count}p` : null,
+    material.supporting_documents?.length ? `${material.supporting_documents.length} supporting file${material.supporting_documents.length === 1 ? "" : "s"}` : null,
+    material.file_type === "ebook" && !material.has_ebook_file ? "no file" : null,
+  ].filter(Boolean).join(" · ");
   const tagsList = material.tags ? material.tags.split(",").map(t => t.trim()).filter(Boolean) : [];
+  const summary = material.lesson_coverage || material.description || "";
 
   return (
-    <div 
-      className="cm-card" 
+    <div
+      className="cm-card cm-material-row"
       style={{
-        background: isSelected ? "#f8fafc" : "#fff", 
-        borderRadius: 16, 
-        border: `1.5px solid ${isSelected ? "#6366f1" : "#e2e8f0"}`, 
-        overflow: "hidden", display: "flex", flexDirection: "column",
-        transition: "all 0.15s ease",
-        transform: isSelected ? "translateY(-2px)" : "none",
-        boxShadow: isSelected ? "0 8px 20px rgba(99,102,241,0.12)" : "0 2px 8px rgba(0,0,0,0.04)",
+        background: isSelected ? "#f8faff" : "#fff",
+        border: `1px solid ${isSelected ? "#818cf8" : "#e2e8f0"}`,
+        boxShadow: isSelected ? "0 4px 14px rgba(99,102,241,0.10)" : "0 1px 2px rgba(15,23,42,0.03)",
       }}
     >
-      <div style={{ position: "relative" }}>
-        {/* Checkbox overlay */}
-        <div 
-          onClick={e => { e.stopPropagation(); onToggleSelect(); }}
-          style={{ position: "absolute", top: 12, left: 12, zIndex: 10, cursor: "pointer", background: isSelected ? "#6366f1" : "rgba(255,255,255,0.9)", width: 22, height: 22, borderRadius: 6, border: `2px solid ${isSelected ? "#6366f1" : "#cbd5e1"}`, display: "flex", alignItems: "center", justifyContent: "center", transition: "all 0.15s", boxShadow: "0 2px 8px rgba(0,0,0,0.15)" }}
+      <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0, flex: 1 }}>
+        <button
+          type="button"
+          aria-label={isSelected ? `Deselect ${material.title}` : `Select ${material.title}`}
+          onClick={(e) => { e.stopPropagation(); onToggleSelect(); }}
+          style={{
+            width: 18, height: 18, borderRadius: 5, flexShrink: 0, cursor: "pointer",
+            border: `1.5px solid ${isSelected ? "#6366f1" : "#cbd5e1"}`,
+            background: isSelected ? "#6366f1" : "#fff",
+            display: "flex", alignItems: "center", justifyContent: "center", padding: 0,
+          }}
         >
-          {isSelected && <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="3.5"><polyline points="20 6 9 17 4 12"/></svg>}
-        </div>
-        <div onClick={handleView} style={{ cursor: "pointer", pointerEvents: "auto" }}>
+          {isSelected && <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="3.5"><polyline points="20 6 9 17 4 12"/></svg>}
+        </button>
+
+        <div className="cm-row-thumb" onClick={handleView}>
           <CardThumbnail material={material} />
         </div>
-      </div>
 
-      <div style={{ padding: "14px 16px 12px", flex: 1, display: "flex", flexDirection: "column", gap: 6 }}>
-        <h3 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: "#0f172a", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", lineHeight: 1.4 }}>
-          {material.title}
-        </h3>
-        {meta && <p style={{ margin: 0, fontSize: 11.5, color: "#94a3b8", fontWeight: 500 }}>{meta}</p>}
-        {material.description && (
-          <p style={{ margin: "2px 0 0", fontSize: 12, color: "#64748b", lineHeight: 1.5, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
-            {material.description}
-          </p>
-        )}
-        {tagsList.length > 0 && (
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: "auto", paddingTop: 8 }}>
-            {tagsList.map(t => (
-              <TagBadge key={t} tag={t} onClick={() => onTagClick(t)} />
-            ))}
-          </div>
-        )}
-      </div>
-
-      <div style={{ padding: "10px 16px", borderTop: "1px solid #f8fafc", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <span style={{ fontSize: 11, color: "#94a3b8", fontWeight: 500, background: "#f8fafc", padding: "3px 8px", borderRadius: 6 }}>
-            {formatDate(material.created_at)}
-          </span>
-        </div>
-        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-          <button onClick={handleView} title="View / Open" style={{ width: 32, height: 32, borderRadius: 8, border: "1px solid #e2e8f0", background: "#fff", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "#6366f1" }}>
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" /><circle cx="12" cy="12" r="3" /></svg>
-          </button>
-          <button onClick={() => onEdit(material)} title="Edit" style={{ width: 32, height: 32, borderRadius: 8, border: "1px solid #e2e8f0", background: "#fff", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "#64748b", transition: "all 0.15s" }}
-            onMouseEnter={e => { e.currentTarget.style.borderColor = "#6366f1"; e.currentTarget.style.color = "#6366f1"; }}
-            onMouseLeave={e => { e.currentTarget.style.borderColor = "#e2e8f0"; e.currentTarget.style.color = "#64748b"; }}>
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M17 3a2.828 2.828 0 114 4L7.5 20.5 2 22l1.5-5.5L17 3z" /></svg>
-          </button>
-          <div style={{ position: "relative" }} ref={menuRef}>
-            <button onClick={() => setMenuOpen(v => !v)} style={{ width: 32, height: 32, borderRadius: 8, border: "1px solid #e2e8f0", background: "#fff", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "#64748b" }}>
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+            <TypeBadge type={displayType} />
+            <button type="button" onClick={handleView} style={{ border: "none", background: "transparent", padding: 0, cursor: "pointer", minWidth: 0, textAlign: "left" }}>
+              <h3 style={{ margin: 0, fontSize: 13.5, fontWeight: 650, color: "#0f172a", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 520 }}>
+                {material.title}
+              </h3>
             </button>
-            {menuOpen && (
-              <div style={{ position: "absolute", right: 0, bottom: "calc(100% + 6px)", background: "#fff", borderRadius: 10, border: "1px solid #e2e8f0", boxShadow: "0 8px 24px rgba(0,0,0,0.12)", minWidth: 140, overflow: "hidden", zIndex: 100 }}>
-                <button onClick={handleView} style={{ display: "flex", alignItems: "center", gap: 10, width: "100%", padding: "10px 14px", border: "none", background: "#fff", cursor: "pointer", fontSize: 13, color: "#0f172a", textAlign: "left" }} onMouseEnter={e => (e.currentTarget.style.background = "#f8fafc")} onMouseLeave={e => (e.currentTarget.style.background = "#fff")}>
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#6366f1" strokeWidth="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" /><circle cx="12" cy="12" r="3" /></svg> View / Open
-                </button>
-                <div style={{ height: 1, background: "#f1f5f9" }} />
-                <button onClick={() => { onEdit(material); setMenuOpen(false); }} style={{ display: "flex", alignItems: "center", gap: 10, width: "100%", padding: "10px 14px", border: "none", background: "#fff", cursor: "pointer", fontSize: 13, color: "#0f172a", textAlign: "left" }} onMouseEnter={e => (e.currentTarget.style.background = "#f8fafc")} onMouseLeave={e => (e.currentTarget.style.background = "#fff")}>
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#6366f1" strokeWidth="2"><path d="M17 3a2.828 2.828 0 114 4L7.5 20.5 2 22l1.5-5.5L17 3z" /></svg> Edit
-                </button>
-                {material.file_type === "video" && material.hls_status === "failed" && (
-                  <>
-                    <div style={{ height: 1, background: "#f1f5f9" }} />
-                    <button onClick={() => { onRetranscode(material); setMenuOpen(false); }} style={{ display: "flex", alignItems: "center", gap: 10, width: "100%", padding: "10px 14px", border: "none", background: "#fff", cursor: "pointer", fontSize: 13, color: "#d97706", textAlign: "left" }} onMouseEnter={e => (e.currentTarget.style.background = "#fffbeb")} onMouseLeave={e => (e.currentTarget.style.background = "#fff")}>
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="23 4 23 10 17 10" /><path d="M20.49 15a9 9 0 11-2.12-9.36L23 10" /></svg> Retry HLS
-                    </button>
-                  </>
-                )}
-                <div style={{ height: 1, background: "#f1f5f9" }} />
-                <button onClick={() => { onDelete(material); setMenuOpen(false); }} style={{ display: "flex", alignItems: "center", gap: 10, width: "100%", padding: "10px 14px", border: "none", background: "#fff", cursor: "pointer", fontSize: 13, color: "#ef4444", textAlign: "left" }} onMouseEnter={e => (e.currentTarget.style.background = "#fef2f2")} onMouseLeave={e => (e.currentTarget.style.background = "#fff")}>
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="2"><polyline points="3,6 5,6 21,6" /><path d="M19,6l-1,14H6L5,6" /><path d="M10,11v6" /><path d="M14,11v6" /></svg> Delete
-                </button>
-              </div>
+            {material.file_type === "video" && material.hls_status && (
+              <span style={{ position: "static", fontSize: 10, fontWeight: 650, color: material.hls_status === "ready" ? "#047857" : material.hls_status === "failed" ? "#b91c1c" : "#4f46e5", textTransform: "uppercase", letterSpacing: ".35px", flexShrink: 0 }}>
+                {material.hls_status === "ready" ? "HLS ready" : material.hls_status === "failed" ? "stream issue" : material.hls_status}
+              </span>
             )}
           </div>
+          {summary && (
+            <p style={{ margin: "3px 0 0", fontSize: 12, lineHeight: 1.4, color: "#64748b", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={summary}>
+              {summary}
+            </p>
+          )}
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4, minWidth: 0, flexWrap: "wrap" }}>
+            <span style={{ fontSize: 11, color: "#94a3b8" }}>{meta || formatDate(material.created_at)}</span>
+            {tagsList.slice(0, 3).map(t => <TagBadge key={t} tag={t} onClick={() => onTagClick(t)} />)}
+            {tagsList.length > 3 && <span style={{ fontSize: 10.5, color: "#94a3b8" }}>+{tagsList.length - 3}</span>}
+          </div>
+        </div>
+      </div>
+
+      <div className="cm-row-actions" style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+        <span style={{ fontSize: 11, color: "#94a3b8", minWidth: 68, textAlign: "right" }}>{formatDate(material.created_at)}</span>
+        <button onClick={handleView} title="View / Open" style={{ width: 30, height: 30, borderRadius: 7, border: "1px solid #e2e8f0", background: "#fff", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "#4f46e5" }}>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" /><circle cx="12" cy="12" r="3" /></svg>
+        </button>
+        <button onClick={() => onEdit(material)} title="Edit" style={{ width: 30, height: 30, borderRadius: 7, border: "1px solid #e2e8f0", background: "#fff", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "#64748b" }}>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M17 3a2.828 2.828 0 114 4L7.5 20.5 2 22l1.5-5.5L17 3z" /></svg>
+        </button>
+        <div style={{ position: "relative" }} ref={menuRef}>
+          <button onClick={() => setMenuOpen(v => !v)} title="More actions" style={{ width: 30, height: 30, borderRadius: 7, border: "1px solid #e2e8f0", background: "#fff", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "#64748b" }}>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg>
+          </button>
+          {menuOpen && (
+            <div style={{ position: "absolute", right: 0, top: "calc(100% + 6px)", background: "#fff", borderRadius: 9, border: "1px solid #e2e8f0", boxShadow: "0 10px 28px rgba(15,23,42,0.14)", minWidth: 142, overflow: "hidden", zIndex: 100 }}>
+              <button onClick={handleView} style={{ display: "flex", alignItems: "center", gap: 9, width: "100%", padding: "9px 12px", border: "none", background: "#fff", cursor: "pointer", fontSize: 12.5, color: "#0f172a", textAlign: "left" }}>
+                View / Open
+              </button>
+              <button onClick={() => { onEdit(material); setMenuOpen(false); }} style={{ display: "flex", alignItems: "center", gap: 9, width: "100%", padding: "9px 12px", border: "none", background: "#fff", cursor: "pointer", fontSize: 12.5, color: "#0f172a", textAlign: "left" }}>
+                Edit details
+              </button>
+              {material.file_type === "video" && material.hls_status === "failed" && (
+                <button onClick={() => { onRetranscode(material); setMenuOpen(false); }} style={{ display: "flex", alignItems: "center", gap: 9, width: "100%", padding: "9px 12px", border: "none", background: "#fff", cursor: "pointer", fontSize: 12.5, color: "#b45309", textAlign: "left" }}>
+                  Retry streaming
+                </button>
+              )}
+              <div style={{ height: 1, background: "#f1f5f9" }} />
+              <button onClick={() => { onDelete(material); setMenuOpen(false); }} style={{ display: "flex", alignItems: "center", gap: 9, width: "100%", padding: "9px 12px", border: "none", background: "#fff", cursor: "pointer", fontSize: 12.5, color: "#dc2626", textAlign: "left" }}>
+                Delete
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -389,10 +409,18 @@ function MaterialCard({
 
 function SkeletonCard() {
   return (
-    <div style={{ background: "#fff", borderRadius: 16, border: "1px solid #f1f5f9", overflow: "hidden", boxShadow: "0 2px 8px rgba(0,0,0,0.04)" }}>
+    <div style={{ background: "#fff", borderRadius: 10, border: "1px solid #e2e8f0", padding: "8px 10px", display: "flex", alignItems: "center", gap: 12 }}>
       <style>{`@keyframes shimmer { 0%{background-position:-400px 0} 100%{background-position:400px 0} }`}</style>
-      {[160, 14, 80, 20, 10].map((h, i) => (
-        <div key={i} style={{ height: h === 160 ? "auto" : h, aspectRatio: h === 160 ? "16/9" : undefined, margin: i === 0 ? 0 : i === 1 ? "14px 16px 0" : i === 2 ? "8px 16px 0" : i === 3 ? "12px 16px 0" : "10px 16px 16px", borderRadius: i === 0 ? 0 : 6, background: "linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%)", backgroundSize: "800px 100%", animation: "shimmer 1.5s infinite" }} />
+      {[112, 1, 2].map((key, i) => (
+        <div key={key} style={{
+          width: i === 0 ? 112 : i === 1 ? "42%" : "24%",
+          height: i === 0 ? 63 : 12,
+          borderRadius: 6,
+          background: "linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%)",
+          backgroundSize: "800px 100%",
+          animation: "shimmer 1.5s infinite",
+          flexShrink: i === 0 ? 0 : undefined,
+        }} />
       ))}
     </div>
   );
@@ -432,378 +460,315 @@ function EditMaterialModal({ material, onClose, onSuccess }: { material: Materia
   const { showToast } = useToast();
   const [title, setTitle] = useState(material.title);
   const [description, setDescription] = useState(material.description || "");
-  const [tagInput, setTagInput] = useState("");
-  const [tags, setTags] = useState<string[]>(
-    material.tags ? material.tags.split(",").map(t => t.trim()).filter(Boolean) : []
-  );
-  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [lessonCoverage, setLessonCoverage] = useState(material.lesson_coverage || "");
+  const [tagsText, setTagsText] = useState(material.tags ? material.tags.split(",").map(t => t.trim()).filter(Boolean).join(", ") : "");
+  const [sourceUrl, setSourceUrl] = useState(material.file_type === "youtube" ? material.youtube_url || "" : material.source_type === "google_drive" ? material.file_url || "" : "");
+  const [newFile, setNewFile] = useState<File | null>(null);
+  const [newThumb, setNewThumb] = useState<File | null>(null);
+  const [thumbPreview, setThumbPreview] = useState<string | null>(null);
+  const [documents, setDocuments] = useState<MaterialDocument[]>(material.supporting_documents || []);
+  const [queuedFiles, setQueuedFiles] = useState<File[]>([]);
+  const [linkTitle, setLinkTitle] = useState("");
+  const [linkUrl, setLinkUrl] = useState("");
+  const [queuedLinks, setQueuedLinks] = useState<{ title: string; url: string }[]>([]);
   const [saving, setSaving] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [newThumb, setNewThumb] = useState<File | null>(null);
-  const [thumbPreview, setThumbPreview] = useState<string | null>(null);
-  const [newFile, setNewFile] = useState<File | null>(null);
   const [regeneratingThumb, setRegeneratingThumb] = useState(false);
   const [aiGeneratingThumb, setAiGeneratingThumb] = useState(false);
-  const thumbInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const thumbInputRef = useRef<HTMLInputElement>(null);
+  const supportInputRef = useRef<HTMLInputElement>(null);
 
-  const addTag = (text: string) => {
-    const t = text.trim().toLowerCase().replace(/[^a-z0-9-]/g, "");
-    if (t && !tags.includes(t)) setTags([...tags, t]);
-    setTagInput("");
+  const isYoutube = material.file_type === "youtube";
+  const isDrive = material.source_type === "google_drive";
+
+  const pickThumb = (file: File | null) => {
+    setNewThumb(file);
+    setThumbPreview(file ? URL.createObjectURL(file) : null);
   };
 
-  const pickThumb = (f: File | null) => {
-    setNewThumb(f);
-    setThumbPreview(f ? URL.createObjectURL(f) : null);
+  const queueSupportFiles = (files: FileList | null) => {
+    if (!files?.length) return;
+    setQueuedFiles(prev => [...prev, ...Array.from(files)]);
   };
 
-  const pickFile = (f: File | null) => setNewFile(f);
-
-  const regenerateThumbnail = async () => {
-    setRegeneratingThumb(true);
+  const queueSupportLink = () => {
+    const cleanTitle = linkTitle.trim();
+    const cleanUrl = linkUrl.trim();
     try {
-      const res = await apiFetch(`${API_BASE_URL}/materials/${material.id}/regenerate-thumbnail`, { method: "POST" });
-      if (res.ok) {
-        const data = await res.json();
-        showToast("Thumbnail regenerated from video frame");
-        onSuccess();
-        // Update local preview to the new thumbnail
-        setThumbPreview(data.thumbnail_url);
-        setNewThumb(null);
-      } else {
-        const data = await res.json().catch(() => null);
-        showToast(data?.detail || "Thumbnail regeneration failed", "error");
-      }
+      const parsed = new URL(cleanUrl);
+      if (!cleanTitle || !["http:", "https:"].includes(parsed.protocol)) throw new Error("invalid");
     } catch {
-      showToast("Network error during thumbnail regeneration", "error");
-    } finally {
-      setRegeneratingThumb(false);
+      setErrors(prev => ({ ...prev, support: "Enter a link title and valid http(s) URL" }));
+      return;
+    }
+    setQueuedLinks(prev => [...prev, { title: cleanTitle, url: cleanUrl }]);
+    setLinkTitle("");
+    setLinkUrl("");
+    setErrors(prev => ({ ...prev, support: "" }));
+  };
+
+  const deleteDocument = async (doc: MaterialDocument) => {
+    if (!window.confirm(`Remove supporting document “${doc.title}”?`)) return;
+    try {
+      const res = await apiFetch(`${API_BASE_URL}/materials/${material.id}/documents/${doc.id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.detail || "Delete failed");
+      setDocuments(prev => prev.filter(item => item.id !== doc.id));
+      showToast("Supporting document removed");
+    } catch (error: unknown) {
+      showToast(error instanceof Error ? error.message : "Could not remove document", "error");
     }
   };
 
-  const generateAiThumbnail = async () => {
-    setAiGeneratingThumb(true);
-    try {
-      const res = await apiFetch(`${API_BASE_URL}/materials/${material.id}/ai-thumbnail`, { method: "POST" });
-      if (res.ok) {
-        const data = await res.json();
-        showToast("AI thumbnail generated");
-        onSuccess();
-        setThumbPreview(data.thumbnail_url);
-        setNewThumb(null);
-      } else {
-        const data = await res.json().catch(() => null);
-        showToast(data?.detail || "AI thumbnail generation failed", "error");
+  const uploadQueuedDocuments = async () => {
+    const failures: string[] = [];
+    const total = queuedFiles.length + queuedLinks.length;
+    let index = 0;
+    for (const file of queuedFiles) {
+      index += 1;
+      setProgress(72 + Math.round((index / Math.max(1, total)) * 22));
+      try {
+        const fd = new FormData();
+        fd.append("title", file.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ") || file.name);
+        const direct = await presignAndUpload(file);
+        if (direct) {
+          fd.append("file_url", direct.file_url);
+          fd.append("file_key", direct.file_key);
+        } else {
+          fd.append("file", file);
+        }
+        const res = await apiFetch(`${API_BASE_URL}/materials/${material.id}/documents`, { method: "POST", body: fd });
+        if (!res.ok) throw new Error((await res.json().catch(() => null))?.detail || "upload failed");
+      } catch (error: unknown) {
+        failures.push(`${file.name}: ${error instanceof Error ? error.message : "upload failed"}`);
       }
-    } catch {
-      showToast("Network error during AI thumbnail generation", "error");
+    }
+    for (const link of queuedLinks) {
+      index += 1;
+      try {
+        const fd = new FormData();
+        fd.append("title", link.title);
+        fd.append("external_url", link.url);
+        fd.append("source_type", ["drive.google.com", "docs.google.com"].includes(new URL(link.url).hostname.toLowerCase()) ? "google_drive" : "external");
+        const res = await apiFetch(`${API_BASE_URL}/materials/${material.id}/documents`, { method: "POST", body: fd });
+        if (!res.ok) throw new Error((await res.json().catch(() => null))?.detail || "link save failed");
+      } catch (error: unknown) {
+        failures.push(`${link.title}: ${error instanceof Error ? error.message : "link save failed"}`);
+      }
+    }
+    return failures;
+  };
+
+  const regenerateThumbnail = async (ai = false) => {
+    const setter = ai ? setAiGeneratingThumb : setRegeneratingThumb;
+    setter(true);
+    try {
+      const res = await apiFetch(`${API_BASE_URL}/materials/${material.id}/${ai ? "ai-thumbnail" : "regenerate-thumbnail"}`, { method: "POST" });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.detail || "Thumbnail generation failed");
+      setThumbPreview(data.thumbnail_url);
+      setNewThumb(null);
+      showToast(ai ? "AI thumbnail generated" : "Thumbnail regenerated");
+      onSuccess();
+    } catch (error: unknown) {
+      showToast(error instanceof Error ? error.message : "Thumbnail generation failed", "error");
     } finally {
-      setAiGeneratingThumb(false);
+      setter(false);
     }
   };
 
   const handleSubmit = async () => {
-    const errs: Record<string, string> = {};
-    if (!title.trim()) errs.title = "Title is required";
-    setErrors(errs);
-    if (Object.keys(errs).length) return;
+    const nextErrors: Record<string, string> = {};
+    if (!title.trim()) nextErrors.title = "Title is required";
+    if (isYoutube && !sourceUrl.trim()) nextErrors.sourceUrl = "YouTube URL is required";
+    if (isDrive && !sourceUrl.trim()) nextErrors.sourceUrl = "Google Drive URL is required";
+    setErrors(nextErrors);
+    if (Object.keys(nextErrors).length) return;
 
     setSaving(true);
+    setProgress(4);
     try {
       const fd = new FormData();
       fd.append("title", title.trim());
-      if (description.trim()) fd.append("description", description.trim());
-      fd.append("tags", tags.join(","));
+      fd.append("description", description.trim());
+      fd.append("lesson_coverage", lessonCoverage.trim());
+      fd.append("tags", tagsText.split(",").map(t => t.trim().replace(/^#/, "").toLowerCase()).filter(Boolean).join(","));
+      if (isYoutube) fd.append("youtube_url", sourceUrl.trim());
+      if (isDrive) fd.append("google_drive_url", sourceUrl.trim());
 
-      // ── Replacement file: direct-to-R2 presigned upload (with fallback) ──
-      if (newFile) {
-        let directUrl: string | null = null;
-        let directKey: string | null = null;
-        try {
-          const presignRes = await apiFetch(`${API_BASE_URL}/materials/presign`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              filename: newFile.name,
-              content_type: newFile.type || "application/octet-stream",
-              size: newFile.size,
-            }),
-          });
-          if (presignRes.ok) {
-            const presign = await presignRes.json();
-            const up = await uploadDirect(
-              presign.upload_url, newFile,
-              newFile.type || "application/octet-stream",
-              (pct) => setProgress(Math.round(pct * 0.9))
-            );
-            if (up.ok) {
-              directUrl = presign.file_url;
-              directKey = presign.file_key;
-            }
-          }
-        } catch { /* fall through to multipart */ }
-        if (directUrl && directKey) {
-          fd.append("file_url", directUrl);
-          fd.append("file_key", directKey);
+      if (newFile && !isYoutube && !isDrive) {
+        const direct = await presignAndUpload(newFile, pct => setProgress(Math.round(pct * 0.58)));
+        if (direct) {
+          fd.append("file_url", direct.file_url);
+          fd.append("file_key", direct.file_key);
         } else {
           fd.append("file", newFile);
         }
       }
-
       if (newThumb) fd.append("thumbnail", newThumb);
 
-      setProgress(95);
+      setProgress(65);
       const res = await apiFetch(`${API_BASE_URL}/materials/${material.id}`, { method: "PUT", body: fd });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.detail || "Update failed");
+
+      const documentFailures = await uploadQueuedDocuments();
       setProgress(100);
-      if (res.ok) {
-        showToast(newFile ? "Material updated — re-transcoding in background" : "Material updated!");
-        onSuccess();
-        onClose();
+      if (documentFailures.length) {
+        showToast(`Material updated, but ${documentFailures.length} supporting item(s) failed`, "error");
       } else {
-        const data = await res.json().catch(() => null);
-        showToast(data?.detail || "Update failed", "error");
+        showToast(newFile ? "Material updated — streaming will refresh in the background" : "Material updated");
       }
-    } catch {
-      showToast("Network error. Please try again.", "error");
+      onSuccess();
+      onClose();
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : "Network error. Please try again.";
+      setErrors(prev => ({ ...prev, submit: message }));
+      showToast(message, "error");
     } finally {
       setSaving(false);
       setProgress(null);
     }
   };
 
-  const inputStyle = (hasError: boolean): React.CSSProperties => ({
-    width: "100%", padding: "12px 14px", borderRadius: 10,
-    border: `1.5px solid ${hasError ? "#ef4444" : "#e2e8f0"}`,
-    outline: "none", fontSize: 14, color: "#0f172a", background: "#fff",
-    boxSizing: "border-box", transition: "border-color 0.15s",
+  const inputStyle = (invalid = false): React.CSSProperties => ({
+    width: "100%", boxSizing: "border-box", padding: "9px 10px", borderRadius: 8,
+    border: `1px solid ${invalid ? "#ef4444" : "#dbe3ec"}`, outline: "none", fontSize: 13,
+    color: "#0f172a", background: "#fff", fontFamily: "inherit",
   });
+  const labelStyle: React.CSSProperties = { display: "block", fontSize: 11.5, fontWeight: 650, color: "#475569", margin: "0 0 5px" };
+  const smallButton: React.CSSProperties = { border: "1px solid #dbe3ec", background: "#fff", borderRadius: 7, color: "#475569", fontSize: 11.5, fontWeight: 650, padding: "6px 9px", cursor: "pointer" };
 
   return (
-    <div className="cm-overlay" onClick={e => { if (e.target === e.currentTarget && !saving) onClose(); }}>
-      <div className="cm-edit-modal">
-        {/* ── Sticky header ── */}
-        <div style={{
-          position: "sticky", top: 0, zIndex: 10, background: "#fff",
-          borderBottom: "1px solid #e2e8f0", padding: "16px 24px",
-          display: "flex", justifyContent: "space-between", alignItems: "center",
-          maxWidth: 720, margin: "0 auto", width: "100%", boxSizing: "border-box",
-        }}>
-          <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: "#0f172a" }}>Edit Material</h3>
-          <button onClick={onClose} disabled={saving} style={{ background: "none", border: "none", cursor: "pointer", color: "#94a3b8", padding: 6, display: "flex", borderRadius: 8 }}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-          </button>
+    <div style={{ position: "fixed", inset: 0, zIndex: 1300, background: "rgba(15,23,42,.48)", display: "flex", alignItems: "center", justifyContent: "center", padding: 22, backdropFilter: "blur(3px)" }} onClick={event => { if (event.target === event.currentTarget && !saving) onClose(); }}>
+      <div style={{ width: "min(900px,100%)", maxHeight: "calc(100vh - 44px)", background: "#fff", borderRadius: 14, overflow: "hidden", display: "flex", flexDirection: "column", boxShadow: "0 24px 80px rgba(15,23,42,.28)" }}>
+        <div style={{ padding: "14px 18px", borderBottom: "1px solid #e2e8f0", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+          <div>
+            <h3 style={{ margin: 0, fontSize: 16.5, fontWeight: 700, color: "#0f172a" }}>Edit material</h3>
+            <p style={{ margin: "2px 0 0", fontSize: 11.5, color: "#64748b" }}>{material.file_type}{material.source_type ? ` · ${material.source_type.replace("_", " ")}` : ""}</p>
+          </div>
+          <button type="button" onClick={onClose} disabled={saving} style={{ width: 32, height: 32, borderRadius: 8, border: "1px solid #e2e8f0", background: "#fff", cursor: "pointer", color: "#64748b", fontSize: 19 }}>×</button>
         </div>
 
-        <div className="cm-edit-modal-inner">
-
-        <label style={{ display: "block", fontSize: 12, fontWeight: 700, color: "#64748b", marginBottom: 6, textTransform: "uppercase", letterSpacing: "0.4px" }}>Title</label>
-        <input value={title} onChange={e => { setTitle(e.target.value); setErrors(p => ({ ...p, title: "" })); }} style={inputStyle(!!errors.title)} />
-        {errors.title && <p style={{ margin: "5px 0 0", fontSize: 11.5, color: "#ef4444" }}>{errors.title}</p>}
-
-        <label style={{ display: "block", fontSize: 12, fontWeight: 700, color: "#64748b", margin: "16px 0 6px", textTransform: "uppercase", letterSpacing: "0.4px" }}>Description</label>
-        <textarea value={description} onChange={e => setDescription(e.target.value)} rows={3}
-          style={{ ...inputStyle(false), resize: "vertical", minHeight: 70, lineHeight: 1.5 }} />
-
-        <label style={{ display: "block", fontSize: 12, fontWeight: 700, color: "#64748b", margin: "16px 0 6px", textTransform: "uppercase", letterSpacing: "0.4px" }}>Tags</label>
-        <div style={{
-          display: "flex", flexWrap: "wrap", gap: 6, padding: 8, minHeight: 44,
-          border: "1.5px solid #e2e8f0", borderRadius: 10, alignItems: "center", boxSizing: "border-box",
-        }}>
-          {tags.map((t, i) => (
-            <span key={i} style={{ display: "flex", alignItems: "center", gap: 4, background: "#eef2ff", color: "#4f46e5", padding: "3px 8px", borderRadius: 6, fontSize: 12.5, fontWeight: 600, border: "1px solid #c7d2fe" }}>
-              #{t}
-              <button type="button" onClick={() => setTags(tags.filter((_, x) => x !== i))} style={{ background: "none", border: "none", padding: 0, cursor: "pointer", color: "#818cf8", display: "flex" }}>
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-              </button>
-            </span>
-          ))}
-          <input
-            value={tagInput}
-            onChange={e => setTagInput(e.target.value)}
-            onFocus={() => setShowSuggestions(true)}
-            onBlur={() => setTimeout(() => setShowSuggestions(false), 200)}
-            onKeyDown={e => {
-              if (e.key === "Enter" || e.key === ",") { e.preventDefault(); addTag(tagInput); }
-              else if (e.key === "Backspace" && !tagInput && tags.length) setTags(tags.slice(0, -1));
-            }}
-            placeholder={tags.length ? "" : "Type and press Enter"}
-            style={{ flex: 1, minWidth: 100, border: "none", outline: "none", fontSize: 13, color: "#0f172a", background: "transparent" }}
-          />
-        </div>
-
-        {/* ── Thumbnail update ── */}
-        {material.file_type !== "document" && (
-          <>
-            <label style={{ display: "block", fontSize: 12, fontWeight: 700, color: "#64748b", margin: "20px 0 6px", textTransform: "uppercase", letterSpacing: "0.4px" }}>
-              Thumbnail
-            </label>
-            <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
-              <div style={{
-                width: 128, height: 72, borderRadius: 8, overflow: "hidden", flexShrink: 0,
-                background: "#f1f5f9", border: "1px solid #e2e8f0", display: "flex", alignItems: "center", justifyContent: "center",
-              }}>
-                {thumbPreview ? (
-                  <img src={thumbPreview} alt="new thumbnail" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-                ) : material.thumbnail_url ? (
-                  <img src={material.thumbnail_url} alt="current thumbnail" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-                ) : (
-                  <span style={{ fontSize: 10.5, color: "#94a3b8" }}>No thumbnail</span>
-                )}
+        <div style={{ overflowY: "auto", padding: "16px 18px", background: "#f8fafc" }}>
+          <section style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 11, padding: 13, marginBottom: 11 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+              <div style={{ gridColumn: "1 / -1" }}>
+                <label style={labelStyle}>Title</label>
+                <input value={title} onChange={event => { setTitle(event.target.value); setErrors(prev => ({ ...prev, title: "" })); }} style={inputStyle(!!errors.title)} />
+                {errors.title && <p style={{ margin: "4px 0 0", fontSize: 11, color: "#dc2626" }}>{errors.title}</p>}
               </div>
-              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                <button type="button" onClick={() => thumbInputRef.current?.click()}
-                  style={{ padding: "8px 14px", borderRadius: 8, border: "1px solid #e2e8f0", background: "#fff", cursor: "pointer", fontSize: 12.5, fontWeight: 600, color: "#475569" }}>
-                  {thumbPreview ? "Change Image" : "Upload Image"}
-                </button>
-                {material.file_type === "video" && (
-                  <button type="button" onClick={regenerateThumbnail} disabled={regeneratingThumb}
-                    style={{ padding: "8px 14px", borderRadius: 8, border: "1px solid #c7d2fe", background: "#fff", cursor: regeneratingThumb ? "wait" : "pointer", fontSize: 12.5, fontWeight: 600, color: "#4f46e5", opacity: regeneratingThumb ? 0.6 : 1 }}>
-                    {regeneratingThumb ? "Generating…" : "Regenerate from Video"}
-                  </button>
-                )}
-                {material.file_type === "video" && (
-                  <button type="button" onClick={generateAiThumbnail} disabled={aiGeneratingThumb}
-                    style={{ padding: "8px 14px", borderRadius: 8, border: "1px solid #ddd6fe", background: "#faf5ff", cursor: aiGeneratingThumb ? "wait" : "pointer", fontSize: 12.5, fontWeight: 600, color: "#7c3aed", opacity: aiGeneratingThumb ? 0.6 : 1 }}>
-                    {aiGeneratingThumb ? "AI Generating…" : "Generate with AI ✨"}
-                  </button>
-                )}
-                {thumbPreview && (
-                  <button type="button" onClick={() => pickThumb(null)}
-                    style={{ padding: "8px 14px", borderRadius: 8, border: "1px solid #fecaca", background: "#fff", cursor: "pointer", fontSize: 12.5, fontWeight: 600, color: "#ef4444" }}>
-                    Remove
-                  </button>
-                )}
-              </div>
-              <input ref={thumbInputRef} type="file" accept="image/*" style={{ display: "none" }}
-                onChange={e => pickThumb(e.target.files?.[0] || null)} />
-            </div>
-            <p style={{ margin: "6px 0 0", fontSize: 11, color: "#94a3b8" }}>
-              JPG, PNG or WebP. {material.file_type === "video" && "Leave empty to auto-generate from the video."}
-            </p>
-          </>
-        )}
-
-        {/* ── R2 / HLS links display ── */}
-        {material.file_type === "video" && (
-          <div style={{ marginTop: 16, padding: 14, borderRadius: 10, background: "#f8fafc", border: "1px solid #e2e8f0" }}>
-            <label style={{ display: "block", fontSize: 11, fontWeight: 700, color: "#64748b", marginBottom: 8, textTransform: "uppercase", letterSpacing: "0.4px" }}>
-              Storage Links
-            </label>
-            {material.hls_url && (
-              <div style={{ marginBottom: 8 }}>
-                <span style={{ fontSize: 11, fontWeight: 600, color: "#16a34a" }}>HLS ▸ </span>
-                <a href={material.hls_url} target="_blank" rel="noopener noreferrer"
-                  style={{ fontSize: 11, color: "#2563eb", wordBreak: "break-all", textDecoration: "none" }}>
-                  {material.hls_url}
-                </a>
-              </div>
-            )}
-            {material.file_url && (
               <div>
-                <span style={{ fontSize: 11, fontWeight: 600, color: "#64748b" }}>Source ▸ </span>
-                <a href={material.file_url} target="_blank" rel="noopener noreferrer"
-                  style={{ fontSize: 11, color: "#2563eb", wordBreak: "break-all", textDecoration: "none" }}>
-                  {material.file_url}
-                </a>
+                <label style={labelStyle}>Context / description</label>
+                <textarea value={description} onChange={event => setDescription(event.target.value)} rows={3} style={{ ...inputStyle(), resize: "vertical", lineHeight: 1.45 }} />
+              </div>
+              <div>
+                <label style={labelStyle}>Topics or lessons covered</label>
+                <textarea value={lessonCoverage} onChange={event => setLessonCoverage(event.target.value)} rows={3} style={{ ...inputStyle(), resize: "vertical", lineHeight: 1.45 }} />
+              </div>
+              <div style={{ gridColumn: "1 / -1" }}>
+                <label style={labelStyle}>Tags <span style={{ color: "#94a3b8", fontWeight: 500 }}>(comma separated)</span></label>
+                <input value={tagsText} onChange={event => setTagsText(event.target.value)} style={inputStyle()} placeholder="math, grade-6, fractions" />
+              </div>
+            </div>
+          </section>
+
+          <section style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 11, padding: 13, marginBottom: 11 }}>
+            <h4 style={{ margin: "0 0 10px", fontSize: 11.5, color: "#334155", textTransform: "uppercase", letterSpacing: ".5px" }}>Source</h4>
+            {(isYoutube || isDrive) ? (
+              <div>
+                <label style={labelStyle}>{isYoutube ? "YouTube video URL" : "Google Drive file URL"}</label>
+                <input value={sourceUrl} onChange={event => { setSourceUrl(event.target.value); setErrors(prev => ({ ...prev, sourceUrl: "" })); }} style={inputStyle(!!errors.sourceUrl)} />
+                {errors.sourceUrl && <p style={{ margin: "4px 0 0", fontSize: 11, color: "#dc2626" }}>{errors.sourceUrl}</p>}
+                <p style={{ margin: "6px 0 0", fontSize: 11, color: "#64748b" }}>{isYoutube ? "Private and unlisted links are supported; YouTube still controls viewer access." : "Stored as a sharing link only — no Google integration or credential is used."}</p>
+              </div>
+            ) : (
+              <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                <button type="button" onClick={() => fileInputRef.current?.click()} style={smallButton}>{newFile ? "Replace chosen file" : "Replace file"}</button>
+                <span style={{ fontSize: 11.5, color: newFile ? "#0f172a" : "#94a3b8" }}>{newFile ? `${newFile.name} · ${formatBytes(newFile.size)}` : "Leave unchanged"}</span>
+                <input ref={fileInputRef} type="file" hidden accept="video/*,.pdf,image/*,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.rar,.7z" onChange={event => setNewFile(event.target.files?.[0] || null)} />
               </div>
             )}
-            {material.hls_status && (
-              <div style={{ marginTop: 8, display: "flex", alignItems: "center", gap: 6 }}>
-                <span style={{
-                  fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 5,
-                  background: material.hls_status === "ready" ? "#dcfce7" : material.hls_status === "failed" ? "#fee2e2" : "#fef3c7",
-                  color: material.hls_status === "ready" ? "#166534" : material.hls_status === "failed" ? "#991b1b" : "#92400e",
-                }}>
-                  HLS: {material.hls_status.toUpperCase()}
-                </span>
-                {material.hls_status === "failed" && material.hls_error && (
-                  <span style={{ fontSize: 10.5, color: "#991b1b", fontStyle: "italic" }}>
-                    {material.hls_error.slice(0, 120)}
-                  </span>
-                )}
+
+            {material.file_type !== "document" && material.file_type !== "ebook" && (
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 12, paddingTop: 11, borderTop: "1px solid #f1f5f9" }}>
+                <div style={{ width: 86, height: 48, borderRadius: 7, overflow: "hidden", background: "#f1f5f9", border: "1px solid #e2e8f0", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                  {thumbPreview || material.thumbnail_url ? <img src={thumbPreview || material.thumbnail_url || ""} alt="thumbnail" style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : <span style={{ fontSize: 10, color: "#94a3b8" }}>No image</span>}
+                </div>
+                <button type="button" onClick={() => thumbInputRef.current?.click()} style={smallButton}>{newThumb ? "Change thumbnail" : "Upload thumbnail"}</button>
+                {material.file_type === "video" && <button type="button" onClick={() => regenerateThumbnail(false)} disabled={regeneratingThumb} style={smallButton}>{regeneratingThumb ? "Generating…" : "From video"}</button>}
+                {material.file_type === "video" && <button type="button" onClick={() => regenerateThumbnail(true)} disabled={aiGeneratingThumb} style={smallButton}>{aiGeneratingThumb ? "AI…" : "AI thumbnail"}</button>}
+                <input ref={thumbInputRef} type="file" hidden accept="image/*" onChange={event => pickThumb(event.target.files?.[0] || null)} />
               </div>
             )}
-          </div>
-        )}
+          </section>
 
-        {/* ── Replace file (video/pdf/image/document — not YouTube) ── */}
-        {material.file_type !== "youtube" && (
-          <>
-            <label style={{ display: "block", fontSize: 12, fontWeight: 700, color: "#64748b", margin: "20px 0 6px", textTransform: "uppercase", letterSpacing: "0.4px" }}>
-              Replace File
-            </label>
-            <div
-              onClick={() => fileInputRef.current?.click()}
-              style={{
-                border: `2px dashed ${newFile ? "#22c55e" : "#c7d2fe"}`, borderRadius: 10,
-                padding: "16px", textAlign: "center", cursor: "pointer", background: newFile ? "#f0fdf4" : "#fafbff",
-                transition: "all 0.2s",
-              }}
-            >
-              <input ref={fileInputRef} type="file" style={{ display: "none" }}
-                accept="video/*,.pdf,image/*,.doc,.docx"
-                onChange={e => pickFile(e.target.files?.[0] || null)} />
-              {newFile ? (
-                <div>
-                  <p style={{ margin: 0, fontSize: 13, fontWeight: 700, color: "#166534" }}>✓ {newFile.name}</p>
-                  <p style={{ margin: "3px 0 0", fontSize: 11.5, color: "#64748b" }}>
-                    {formatBytes(newFile.size)} — click to change
-                  </p>
-                </div>
-              ) : (
-                <div>
-                  <p style={{ margin: 0, fontSize: 12.5, fontWeight: 600, color: "#475569" }}>
-                    Click to select a replacement file
-                  </p>
-                  <p style={{ margin: "3px 0 0", fontSize: 11, color: "#94a3b8" }}>
-                    Current: {material.file_type.toUpperCase()} • Optional — leave empty to keep existing
-                  </p>
-                </div>
-              )}
-            </div>
-            {material.file_type === "video" && newFile && (
-              <p style={{ margin: "6px 0 0", fontSize: 11, color: "#d97706" }}>
-                ⚠ Replacing the video deletes the old HLS streams and re-transcodes the new file in the background.
-              </p>
+          <section style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 11, padding: 13, marginBottom: 11 }}>
+            <h4 style={{ margin: "0 0 10px", fontSize: 11.5, color: "#334155", textTransform: "uppercase", letterSpacing: ".5px" }}>Supporting documents</h4>
+            {documents.length === 0 && queuedFiles.length === 0 && queuedLinks.length === 0 ? (
+              <p style={{ margin: "0 0 9px", fontSize: 11.5, color: "#94a3b8" }}>No supporting files attached yet.</p>
+            ) : (
+              <div style={{ display: "grid", gap: 6, marginBottom: 10 }}>
+                {documents.map(doc => (
+                  <div key={doc.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 8px", border: "1px solid #e2e8f0", borderRadius: 8, background: "#f8fafc", fontSize: 12 }}>
+                    <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "#334155" }}>{doc.title}</span>
+                    <span style={{ fontSize: 10.5, color: "#94a3b8", textTransform: "uppercase" }}>{doc.source_type === "google_drive" ? "drive" : doc.file_type}</span>
+                    {doc.file_url && <a href={doc.file_url} target="_blank" rel="noreferrer" style={{ fontSize: 11.5, color: "#4f46e5", textDecoration: "none", fontWeight: 650 }}>Open</a>}
+                    <button type="button" onClick={() => deleteDocument(doc)} style={{ border: "none", background: "transparent", color: "#dc2626", cursor: "pointer", fontWeight: 700, padding: 2 }}>×</button>
+                  </div>
+                ))}
+                {queuedFiles.map((file, index) => (
+                  <div key={`${file.name}-${index}`} style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 8px", border: "1px dashed #c7d2fe", borderRadius: 8, background: "#eef2ff", fontSize: 12 }}>
+                    <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{file.name} · queued</span>
+                    <button type="button" onClick={() => setQueuedFiles(prev => prev.filter((_, i) => i !== index))} style={{ border: "none", background: "transparent", color: "#dc2626", cursor: "pointer", fontWeight: 700 }}>×</button>
+                  </div>
+                ))}
+                {queuedLinks.map((link, index) => (
+                  <div key={`${link.url}-${index}`} style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 8px", border: "1px dashed #c7d2fe", borderRadius: 8, background: "#eef2ff", fontSize: 12 }}>
+                    <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{link.title} · queued link</span>
+                    <button type="button" onClick={() => setQueuedLinks(prev => prev.filter((_, i) => i !== index))} style={{ border: "none", background: "transparent", color: "#dc2626", cursor: "pointer", fontWeight: 700 }}>×</button>
+                  </div>
+                ))}
+              </div>
             )}
-          </>
-        )}
-
-        {progress !== null && (
-          <div style={{ marginTop: 16 }}>
-            <div style={{ height: 6, borderRadius: 3, background: "#e2e8f0", overflow: "hidden" }}>
-              <div style={{ height: "100%", width: `${progress}%`, background: "linear-gradient(90deg, #6366f1, #4f46e5)", transition: "width 0.2s" }} />
+            <div style={{ display: "flex", gap: 7, flexWrap: "wrap", alignItems: "center" }}>
+              <button type="button" onClick={() => supportInputRef.current?.click()} style={smallButton}>Add files</button>
+              <input ref={supportInputRef} type="file" hidden multiple accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.rar,.7z,.json,.psd,.ai,.fig,.sketch,video/*,image/*" onChange={event => { queueSupportFiles(event.target.files); event.target.value = ""; }} />
+              <input value={linkTitle} onChange={event => setLinkTitle(event.target.value)} placeholder="Link title" style={{ ...inputStyle(), width: 150, padding: "7px 8px", fontSize: 12 }} />
+              <input value={linkUrl} onChange={event => setLinkUrl(event.target.value)} placeholder="Drive/external URL" style={{ ...inputStyle(), flex: 1, minWidth: 180, padding: "7px 8px", fontSize: 12 }} />
+              <button type="button" onClick={queueSupportLink} style={smallButton}>Add link</button>
             </div>
-            <p style={{ margin: "5px 0 0", fontSize: 11, color: "#64748b", textAlign: "center" }}>
-              {progress < 100 ? `Uploading… ${progress}%` : "Processing…"}
-            </p>
-          </div>
-        )}
+            {errors.support && <p style={{ margin: "5px 0 0", fontSize: 11, color: "#dc2626" }}>{errors.support}</p>}
+          </section>
 
-        <div style={{ display: "flex", gap: 10, marginTop: 24, paddingBottom: 8 }}>
-          <button onClick={onClose} disabled={saving} className="cm-modal-cancel" style={{ flex: 1 }}>Cancel</button>
-          <button onClick={handleSubmit} disabled={saving} className="cm-modal-save" style={{ flex: 1 }}>
-            {saving ? "Saving…" : "Save Changes"}
-          </button>
+          {errors.submit && <div style={{ border: "1px solid #fecaca", background: "#fef2f2", color: "#991b1b", borderRadius: 9, padding: "9px 10px", fontSize: 12 }}>{errors.submit}. Your edits remain in this form so you can retry.</div>}
         </div>
+
+        <div style={{ borderTop: "1px solid #e2e8f0", padding: "12px 18px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, background: "#fff" }}>
+          <div style={{ flex: 1, fontSize: 11.5, color: "#64748b" }}>
+            {progress !== null ? `Saving… ${progress}%` : `${documents.length + queuedFiles.length + queuedLinks.length} supporting item(s)`}
+          </div>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button type="button" onClick={onClose} disabled={saving} style={{ border: "1px solid #dbe3ec", background: "#fff", color: "#475569", borderRadius: 8, padding: "8px 12px", fontSize: 12.5, fontWeight: 650, cursor: "pointer" }}>Cancel</button>
+            <button type="button" onClick={handleSubmit} disabled={saving} style={{ border: "none", background: "#4f46e5", color: "#fff", borderRadius: 8, padding: "8px 14px", fontSize: 12.5, fontWeight: 700, cursor: "pointer", opacity: saving ? .6 : 1 }}>{saving ? "Saving…" : "Save changes"}</button>
+          </div>
         </div>
       </div>
     </div>
   );
 }
 
-// ─── Main Component ───────────────────────────────────────────────────────────
 
 const FILTERS: { key: FilterType; label: string }[] = [
-  { key: "all",      label: "All" },
-  { key: "video",    label: "Videos" },
-  { key: "youtube",  label: "YouTube" },
-  { key: "pdf",      label: "PDFs" },
-  { key: "image",    label: "Images" },
-  { key: "document", label: "Documents" },
-  { key: "ebook",    label: "eBooks" },
+  { key: "all", label: "All" },
+  { key: "video", label: "Videos" },
+  { key: "youtube", label: "YouTube" },
+  { key: "drive", label: "Drive" },
+  { key: "pdf", label: "PDFs" },
+  { key: "image", label: "Images" },
+  { key: "document", label: "Docs" },
+  { key: "ebook", label: "eBooks" },
 ];
 
 export default function CourseMaterialsManager() {
@@ -845,7 +810,10 @@ export default function CourseMaterialsManager() {
     setLoading(true);
     try {
       const params = new URLSearchParams();
-      if (filter !== "all") params.append("file_type", filter);
+      if (filter !== "all") {
+        if (filter === "drive") params.append("source_type", "google_drive");
+        else params.append("file_type", filter);
+      }
       if (debouncedSearch) params.append("search", debouncedSearch);
       if (tagFilter) params.append("tag", tagFilter);
       
@@ -920,25 +888,26 @@ export default function CourseMaterialsManager() {
     setSelectedIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
   };
 
-  const stats = [
-    { label: "Total Library Items", value: materials.length },
-    { label: "Active Tags", value: existingTags.length },
-    { label: "Active Filter", value: filter.charAt(0).toUpperCase() + filter.slice(1) },
-  ];
-
   return (
     <div className="manager-content">
       <style>{`
         @keyframes spin { 0%{ transform:rotate(0deg) } 100%{ transform:rotate(360deg) } }
-        .cm-card:hover { transform: translateY(-2px); border-color: #cbd5e1; box-shadow: 0 8px 24px rgba(0,0,0,0.06); }
-        .cm-filter-btn { padding: 7px 16px; border-radius: 20px; font-size: 12.5px; font-weight: 600; border: 1.5px solid transparent; cursor: pointer; transition: all 0.18s; }
+        .cm-card:hover { border-color: #cbd5e1; box-shadow: 0 4px 14px rgba(15,23,42,0.06); }
+        .cm-filter-btn { padding: 6px 11px; border-radius: 999px; font-size: 11.5px; font-weight: 650; border: 1.5px solid transparent; cursor: pointer; transition: all 0.18s; }
         .cm-filter-btn.active { background: #6366f1; color: #fff; border-color: #6366f1; box-shadow: 0 2px 8px rgba(99,102,241,0.3); }
         .cm-filter-btn.inactive { background: #fff; color: #64748b; border-color: #e2e8f0; }
         .cm-filter-btn.inactive:hover { border-color: #6366f1; color: #6366f1; }
         .cm-upload-btn:hover { opacity: 0.92; transform: translateY(-1px); }
-        .cm-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
-        @media (max-width: 1100px) { .cm-grid { grid-template-columns: repeat(2, 1fr); } }
-        @media (max-width: 700px) { .cm-grid { grid-template-columns: 1fr; gap: 14px; } }
+        .cm-grid { display: flex; flex-direction: column; gap: 8px; }
+        .cm-material-row { border-radius: 10px; padding: 8px 10px; display: flex; align-items: center; justify-content: space-between; gap: 12px; transition: border-color .15s ease, box-shadow .15s ease, background-color .15s ease; }
+        .cm-row-thumb { width: 112px; aspect-ratio: 16/9; flex-shrink: 0; overflow: hidden; border-radius: 7px; cursor: pointer; background: #0f172a; position: relative; }
+        .cm-row-thumb > div { width: 100%; height: 100%; }
+        @media (max-width: 760px) {
+          .cm-material-row { align-items: stretch; flex-direction: column; }
+          .cm-material-row > div:first-child { width: 100%; box-sizing: border-box; }
+          .cm-row-thumb { width: 96px; }
+          .cm-row-actions { width: 100%; justify-content: flex-end; }
+        }
         /* ── Edit Modal (fullscreen on all devices) ── */
         .cm-edit-modal {
           background: #fff; border-radius: 0; padding: 0;
@@ -969,6 +938,8 @@ export default function CourseMaterialsManager() {
           .cm-stats p:last-child { font-size: 15px !important; }
           .cm-toolbar { padding: 14px !important; }
           .cm-search-row { flex-direction: column !important; align-items: stretch !important; gap: 10px !important; }
+          .cm-search-box { min-width: 0 !important; }
+          .cm-filter-strip { min-width: 0; max-width: 100%; }
           .cm-bulk-banner { flex-direction: column !important; align-items: flex-start !important; gap: 10px !important; }
         }
         @media (max-width: 700px) {
@@ -1004,7 +975,7 @@ export default function CourseMaterialsManager() {
       )}
 
       {showUpload && (
-        <UploadModal
+        <AddMaterialModal
           existingTags={existingTags}
           onClose={() => setShowUpload(false)}
           onSuccess={() => {
@@ -1035,17 +1006,17 @@ export default function CourseMaterialsManager() {
       )}
 
       {/* Header */}
-      <div style={{ marginBottom: 28 }}>
+      <div style={{ marginBottom: 14 }}>
         <div className="cm-header-row" style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 16 }}>
           <div>
             <div className="cm-header-title" style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4 }}>
               <div style={{ width: 32, height: 32, borderRadius: 8, background: "#eef2ff", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6366f1" strokeWidth="2.5"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18" /><path d="M9 21V9" /></svg>
               </div>
-              <h1 style={{ margin: 0, fontSize: 24, fontWeight: 800, color: "#0f172a" }}>Course Media</h1>
+              <h1 style={{ margin: 0, fontSize: 22, fontWeight: 700, color: "#0f172a" }}>Course Media</h1>
             </div>
             <p className="cm-header-desc" style={{ margin: "4px 0 0", fontSize: 13.5, color: "#64748b", maxWidth: 600 }}>
-              Your global repository for videos, PDFs, images, and links. Use powerful tags to organize and retrieve materials across all your courses. Drag cards to reorder items.
+              A compact repository for curriculum videos, documents, external links, and supporting files. Search, filter, preview, and attach materials across courses.
             </p>
           </div>
 
@@ -1057,10 +1028,10 @@ export default function CourseMaterialsManager() {
                   onClick={() => setShowUpload(true)}
                   style={{
                     display: "flex", alignItems: "center", gap: 8,
-                    padding: "11px 22px", borderRadius: 12, border: "none",
+                    padding: "9px 15px", borderRadius: 9, border: "none",
                     background: "linear-gradient(135deg, #6366f1, #4f46e5)",
-                    color: "#fff", fontWeight: 700, fontSize: 13.5, cursor: "pointer",
-                    boxShadow: "0 4px 14px rgba(99,102,241,0.4)", transition: "all 0.18s",
+                    color: "#fff", fontWeight: 650, fontSize: 12.5, cursor: "pointer",
+                    boxShadow: "0 2px 8px rgba(79,70,229,0.20)", transition: "all 0.18s",
                   }}
                 >
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
@@ -1071,10 +1042,10 @@ export default function CourseMaterialsManager() {
                   onClick={() => setShowEbookUpload(true)}
                   style={{
                     display: "flex", alignItems: "center", gap: 8,
-                    padding: "11px 22px", borderRadius: 12, border: "none",
+                    padding: "9px 15px", borderRadius: 9, border: "none",
                     background: "linear-gradient(135deg, #7c3aed, #6d28d9)",
-                    color: "#fff", fontWeight: 700, fontSize: 13.5, cursor: "pointer",
-                    boxShadow: "0 4px 14px rgba(124,58,237,0.4)", transition: "all 0.18s",
+                    color: "#fff", fontWeight: 650, fontSize: 12.5, cursor: "pointer",
+                    boxShadow: "0 2px 8px rgba(124,58,237,0.18)", transition: "all 0.18s",
                   }}
                 >
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" /><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" /></svg>
@@ -1086,68 +1057,62 @@ export default function CourseMaterialsManager() {
         </div>
 
         {/* Tab Switcher */}
-        <div className="cm-tabs" style={{ display: "flex", gap: 4, marginTop: 24, background: "#f1f5f9", padding: 4, borderRadius: 10, width: "fit-content" }}>
+        <div className="cm-tabs" style={{ display: "flex", gap: 4, marginTop: 14, background: "#f1f5f9", padding: 4, borderRadius: 10, width: "fit-content" }}>
           <button onClick={() => setActiveTab("library")}
             style={{
-              padding: "8px 20px", borderRadius: 8, border: "none", fontSize: 13, fontWeight: 600, cursor: "pointer",
+              padding: "7px 13px", borderRadius: 7, border: "none", fontSize: 12, fontWeight: 650, cursor: "pointer",
               background: activeTab === "library" ? "#fff" : "transparent",
               color: activeTab === "library" ? "#0f172a" : "#64748b",
               boxShadow: activeTab === "library" ? "0 1px 4px rgba(0,0,0,0.08)" : "none",
               transition: "all 0.18s",
             }}>
-            📚 Content Library
+            Content Library
           </button>
           <button onClick={() => setActiveTab("bucket")}
             style={{
-              padding: "8px 20px", borderRadius: 8, border: "none", fontSize: 13, fontWeight: 600, cursor: "pointer",
+              padding: "7px 13px", borderRadius: 7, border: "none", fontSize: 12, fontWeight: 650, cursor: "pointer",
               background: activeTab === "bucket" ? "#fff" : "transparent",
               color: activeTab === "bucket" ? "#0f172a" : "#64748b",
               boxShadow: activeTab === "bucket" ? "0 1px 4px rgba(0,0,0,0.08)" : "none",
               transition: "all 0.18s",
             }}>
-            ☁️ Cloud Storage (R2)
+            Cloud Storage (R2)
           </button>
           <button onClick={() => setActiveTab("orphans")}
             style={{
-              padding: "8px 20px", borderRadius: 8, border: "none", fontSize: 13, fontWeight: 600, cursor: "pointer",
+              padding: "7px 13px", borderRadius: 7, border: "none", fontSize: 12, fontWeight: 650, cursor: "pointer",
               background: activeTab === "orphans" ? "#fff" : "transparent",
               color: activeTab === "orphans" ? "#0f172a" : "#64748b",
               boxShadow: activeTab === "orphans" ? "0 1px 4px rgba(0,0,0,0.08)" : "none",
               transition: "all 0.18s",
             }}>
-            🗑️ Orphaned Files
+            Orphaned Files
           </button>
         </div>
 
-        {/* Stats row */}
         {activeTab === "library" && (!loading || materials.length > 0) && (
-          <div className="cm-stats" style={{ display: "flex", gap: 20, marginTop: 22, flexWrap: "wrap" }}>
-            {stats.map(s => (
-              <div key={s.label} style={{ background: "#fff", borderRadius: 12, padding: "12px 18px", border: "1px solid #f1f5f9", boxShadow: "0 1px 3px rgba(0,0,0,0.02)", minWidth: 120 }}>
-                <p style={{ margin: 0, fontSize: 10.5, color: "#94a3b8", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.5px" }}>{s.label}</p>
-                <p style={{ margin: "4px 0 0", fontSize: 18, fontWeight: 800, color: "#0f172a" }}>{s.value}</p>
-              </div>
-            ))}
-          </div>
+          <p style={{ margin: "8px 0 0", fontSize: 11.5, color: "#94a3b8" }}>
+            {materials.length} item{materials.length === 1 ? "" : "s"} · {existingTags.length} tag{existingTags.length === 1 ? "" : "s"} · {filter === "all" ? "all sources" : filter}
+          </p>
         )}
       </div>
 
       {activeTab === "library" && (
         <>
           {/* Global Search & Tag Filters */}
-      <div className="cm-toolbar" style={{ background: "#fff", borderRadius: 16, padding: "20px", border: "1px solid #f1f5f9", boxShadow: "0 2px 10px rgba(0,0,0,0.02)", marginBottom: 24 }}>
+      <div className="cm-toolbar" style={{ background: "#fff", borderRadius: 12, padding: "12px", border: "1px solid #e2e8f0", boxShadow: "0 1px 2px rgba(15,23,42,0.03)", marginBottom: 14 }}>
 
         {/* Search Bar Row */}
-        <div className="cm-search-row" style={{ display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap", marginBottom: existingTags.length > 0 ? 20 : 0 }}>
+        <div className="cm-search-row" style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: existingTags.length > 0 ? 10 : 0 }}>
           
-          <div style={{ position: "relative", flex: 1, minWidth: 260 }}>
+          <div className="cm-search-box" style={{ position: "relative", flex: 1, minWidth: 260 }}>
             <svg style={{ position: "absolute", left: 14, top: "50%", transform: "translateY(-50%)", pointerEvents: "none" }} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" strokeWidth="2.5"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
             <input
               value={search} onChange={e => setSearch(e.target.value)}
               onFocus={() => setSearchFocused(true)} onBlur={() => setSearchFocused(false)}
               placeholder="Search library titles and descriptions..."
               style={{
-                width: "100%", padding: "12px 14px 12px 40px", borderRadius: 12, fontSize: 14, color: "#0f172a",
+                width: "100%", padding: "9px 12px 9px 36px", borderRadius: 9, fontSize: 13, color: "#0f172a",
                 border: `1.5px solid ${searchFocused ? "#6366f1" : "#e2e8f0"}`, outline: "none", background: "#f8fafc",
                 boxSizing: "border-box", boxShadow: searchFocused ? "0 0 0 3px #eef2ff" : "none", transition: "all 0.18s",
               }}
@@ -1157,7 +1122,7 @@ export default function CourseMaterialsManager() {
             )}
           </div>
 
-          <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 2 }}>
+          <div className="cm-filter-strip" style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 2 }}>
             {FILTERS.map(f => (
               <button key={f.key} className={`cm-filter-btn ${filter === f.key ? "active" : "inactive"}`} onClick={() => setFilter(f.key)}>
                 {f.label}
@@ -1211,14 +1176,14 @@ export default function CourseMaterialsManager() {
 
       {/* Empty states */}
       {!loading && materials.length === 0 && (
-        <div style={{ textAlign: "center", padding: "70px 40px", background: "#fff", borderRadius: 20, border: "1px solid #f1f5f9" }}>
-          <div style={{ width: 68, height: 68, borderRadius: 18, background: "#eef2ff", display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 16px" }}>
+        <div style={{ textAlign: "center", padding: "34px 20px", background: "#fff", borderRadius: 12, border: "1px solid #f1f5f9" }}>
+          <div style={{ width: 48, height: 48, borderRadius: 12, background: "#eef2ff", display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 10px" }}>
             <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#6366f1" strokeWidth="1.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14,2 14,8 20,8" /><line x1="12" y1="18" x2="12" y2="12" /><line x1="9" y1="15" x2="15" y2="15" /></svg>
           </div>
-          <h3 style={{ margin: "0 0 8px", fontSize: 16, fontWeight: 700, color: "#1e293b" }}>
+          <h3 style={{ margin: "0 0 8px", fontSize: 14, fontWeight: 650, color: "#1e293b" }}>
             {search || filter !== "all" || tagFilter ? "No matches found" : "Your Library is Empty"}
           </h3>
-          <p style={{ margin: "0 0 20px", fontSize: 13, color: "#94a3b8", maxWidth: 400, marginLeft: "auto", marginRight: "auto" }}>
+          <p style={{ margin: "0 0 14px", fontSize: 12, color: "#94a3b8", maxWidth: 400, marginLeft: "auto", marginRight: "auto" }}>
             {search || filter !== "all" || tagFilter
               ? "Try tweaking your search terms, clearing filters, or selecting a different tag."
               : "Start building your centralized knowledge base by uploading your first video, PDF, or document."}
@@ -1243,9 +1208,9 @@ export default function CourseMaterialsManager() {
           <div className="cm-bulk-banner" style={{
             background: selectedIds.length > 0 ? "#f0f9ff" : "#f8fafc",
             border: `1px solid ${selectedIds.length > 0 ? "#bae6fd" : "#e2e8f0"}`,
-            borderRadius: 12,
-            padding: "12px 20px",
-            marginBottom: 20,
+            borderRadius: 10,
+            padding: "8px 12px",
+            marginBottom: 12,
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
@@ -1264,10 +1229,10 @@ export default function CourseMaterialsManager() {
                   }}
                   style={{ width: 18, height: 18, accentColor: "#6366f1", cursor: "pointer" }}
                 />
-                <span style={{ fontSize: 14, fontWeight: 600, color: "#334155" }}>Select All</span>
+                <span style={{ fontSize: 12.5, fontWeight: 650, color: "#334155" }}>Select All</span>
               </label>
               {selectedIds.length > 0 && (
-                <span style={{ fontSize: 13, color: "#0284c7", fontWeight: 600, background: "#e0f2fe", padding: "4px 10px", borderRadius: 20 }}>
+                <span style={{ fontSize: 11.5, color: "#0284c7", fontWeight: 650, background: "#e0f2fe", padding: "4px 10px", borderRadius: 20 }}>
                   {selectedIds.length} item{selectedIds.length > 1 ? "s" : ""} selected
                 </span>
               )}
@@ -1277,14 +1242,14 @@ export default function CourseMaterialsManager() {
               <div style={{ display: "flex", gap: 10 }}>
                 <button 
                   onClick={() => setSelectedIds([])}
-                  style={{ padding: "8px 16px", borderRadius: 8, border: "1px solid #cbd5e1", background: "#fff", color: "#64748b", fontSize: 13, fontWeight: 600, cursor: "pointer" }}
+                  style={{ padding: "7px 11px", borderRadius: 7, border: "1px solid #cbd5e1", background: "#fff", color: "#64748b", fontSize: 12, fontWeight: 650, cursor: "pointer" }}
                 >
                   Clear Selection
                 </button>
                 <button 
                   onClick={handleBulkDelete}
                   disabled={isBulkDeleting}
-                  style={{ padding: "8px 16px", borderRadius: 8, border: "none", background: "#ef4444", color: "#fff", fontSize: 13, fontWeight: 600, cursor: isBulkDeleting ? "not-allowed" : "pointer", display: "flex", alignItems: "center", gap: 6, opacity: isBulkDeleting ? 0.7 : 1 }}
+                  style={{ padding: "7px 11px", borderRadius: 7, border: "none", background: "#ef4444", color: "#fff", fontSize: 13, fontWeight: 600, cursor: isBulkDeleting ? "not-allowed" : "pointer", display: "flex", alignItems: "center", gap: 6, opacity: isBulkDeleting ? 0.7 : 1 }}
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
                   {isBulkDeleting ? "Deleting..." : "Delete Selected"}
@@ -1408,6 +1373,23 @@ function MediaPreviewModal({ material, onClose }: { material: Material; onClose:
           style={{ maxWidth: "100%", maxHeight: "72vh", borderRadius: 10, display: "block", margin: "0 auto", objectFit: "contain" }}
           onContextMenu={e => e.preventDefault()}
         />
+      );
+    }
+    if (material.source_type === "google_drive" && material.file_url) {
+      return (
+        <div style={{ position: "relative", width: "100%", height: "72vh", background: "#fff", borderRadius: 10, overflow: "hidden" }}>
+          <div style={{ position: "absolute", top: 12, left: 12, zIndex: 10, display: "flex", gap: 8, alignItems: "center" }}>
+            <a href={material.file_url} target="_blank" rel="noreferrer"
+              style={{ padding: "7px 14px", background: "#0891b2", color: "#fff", textDecoration: "none", borderRadius: 8, fontSize: 12, fontWeight: 600 }}>
+              Open in Google Drive ↗
+            </a>
+          </div>
+          <iframe
+            src={getDrivePreviewUrl(material.file_url)}
+            style={{ width: "100%", height: "100%", border: "none" }}
+            title={material.title}
+          />
+        </div>
       );
     }
     if (material.file_type === "document" && material.file_url) {
