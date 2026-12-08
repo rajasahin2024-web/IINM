@@ -1,6 +1,6 @@
 from sqlalchemy import Column, Integer, String, Text, DateTime, Date, ForeignKey, Boolean, Float, Table, Index, text, JSON
 from sqlalchemy.sql import func
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import relationship, backref
 from database import Base
 
 course_subjects = Table(
@@ -560,7 +560,7 @@ class Batch(Base):
     created_at          = Column(DateTime(timezone=True), server_default=func.now())
     updated_at          = Column(DateTime(timezone=True), onupdate=func.now())
 
-    course       = relationship("Course", backref="batches")
+    course       = relationship("Course", backref=backref("batches", passive_deletes=True))
     instructors  = relationship("Instructor", secondary="batch_instructors", back_populates="batches")
     routines     = relationship("BatchRoutine", back_populates="batch", cascade="all, delete-orphan")
     content_drip = relationship("BatchContentDrip", back_populates="batch", cascade="all, delete-orphan")
@@ -801,7 +801,7 @@ class CoursePurchase(Base):
     updated_at    = Column(DateTime(timezone=True), onupdate=func.now())
 
     student         = relationship("Student", backref="course_purchases")
-    course          = relationship("Course", backref="purchases")
+    course          = relationship("Course", backref=backref("purchases", passive_deletes=True))
     coupon          = relationship("Coupon")
     transactions    = relationship("PaymentTransaction", back_populates="purchase", cascade="all, delete-orphan")
     installments    = relationship("InstallmentSchedule", back_populates="purchase", cascade="all, delete-orphan", order_by="InstallmentSchedule.installment_no")

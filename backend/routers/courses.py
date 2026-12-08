@@ -150,6 +150,9 @@ class CourseCreate(CourseBase):
     subject_ids: List[int] = []
     chapter_ids: List[int] = []
 
+class BulkCourseDeleteRequest(BaseModel):
+    course_ids: List[int]
+
 class CourseUpdate(BaseModel):
     title: Optional[str] = None
     description: Optional[str] = None
@@ -1428,12 +1431,51 @@ def update_course(course_id: int, course: CourseUpdate, device: str = Depends(re
     db.refresh(db_c)
     return CourseResponse.from_orm_model(db_c)
 
+@router.post("/courses/bulk-delete")
+def bulk_delete_courses(req: BulkCourseDeleteRequest, device: str = Depends(require_device), db: Session = Depends(get_db)):
+    """Permanently delete multiple courses in one transactional call.
+
+    The database owns the cascade graph (curriculum mappings, batches,
+    enrollments, purchases, instalments, mock-test entitlements, FAQs and
+    extended content). A core DELETE is intentional here: ORM object deletion
+    can try to nullify reverse relationships before the database cascade runs,
+    which made ordinary deletion fail for purchased courses.
+    """
+    course_ids = list(dict.fromkeys(int(course_id) for course_id in req.course_ids))
+    if not course_ids:
+        raise HTTPException(status_code=400, detail="Select at least one course")
+    if len(course_ids) > 100:
+        raise HTTPException(status_code=400, detail="Bulk delete is limited to 100 courses at a time")
+
+    existing_ids = {
+        row[0]
+        for row in db.query(models.Course.id).filter(models.Course.id.in_(course_ids)).all()
+    }
+    missing_ids = sorted(set(course_ids) - existing_ids)
+    deleted_ids = sorted(existing_ids)
+
+    if existing_ids:
+        db.execute(models.Course.__table__.delete().where(models.Course.id.in_(existing_ids)))
+        db.commit()
+
+    return {
+        "message": f"Deleted {len(deleted_ids)} course{'s' if len(deleted_ids) != 1 else ''}",
+        "deleted_count": len(deleted_ids),
+        "deleted_ids": deleted_ids,
+        "missing_ids": missing_ids,
+    }
+
+
 @router.delete("/courses/{course_id}")
 def delete_course(course_id: int, device: str = Depends(require_device), db: Session = Depends(get_db)):
-    db_c = db.query(models.Course).filter(models.Course.id == course_id).first()
+    db_c = db.query(models.Course.id).filter(models.Course.id == course_id).first()
     if not db_c:
         raise HTTPException(status_code=404, detail="Course not found")
-    db.delete(db_c)
+
+    # Use a core DELETE so PostgreSQL cascades run directly. ORM deletion can
+    # nullify reverse collections (notably course purchases) before delete,
+    # violating NOT NULL constraints and making the UI appear broken.
+    db.execute(models.Course.__table__.delete().where(models.Course.id == course_id))
     db.commit()
     return {"message": "Deleted"}
 
