@@ -10,12 +10,18 @@ import SeoTable from "../../components/SeoTable";
 import SeoSerpPreview from "../../components/SeoSerpPreview";
 
 const STATIC_PAGES = [
-  { key: "home", label: "Home" },
-  { key: "courses_list", label: "Courses List" },
-  { key: "blog_list", label: "Blog List" },
-  { key: "about_us", label: "About Us" },
-  { key: "about_iinm", label: "About IINM" },
-  { key: "contact_us", label: "Contact Us" },
+  { key: "home", label: "Home", path: "/" },
+  { key: "courses_list", label: "Courses List", path: "/courses" },
+  { key: "micro_courses", label: "Micro Courses", path: "/micro-courses" },
+  { key: "blog_list", label: "Blog List", path: "/blog" },
+  { key: "about_us", label: "About Us", path: "/about-us" },
+  { key: "about_iinm", label: "About IINM", path: "/about-iinm" },
+  { key: "contact_us", label: "Contact Us", path: "/contact-us" },
+  { key: "career", label: "Careers", path: "/career" },
+  { key: "admission", label: "Admission", path: "/admission" },
+  { key: "notice", label: "Notice", path: "/notice" },
+  { key: "verification", label: "Verification", path: "/verification" },
+  { key: "webinar", label: "Webinar", path: "/webinar" },
 ];
 
 const formatPrice = (val?: string) => {
@@ -151,7 +157,8 @@ function SeoPagesInner() {
         const data = await res.json();
         const merged = STATIC_PAGES.map(sp => {
           const existing = data.find((d: any) => d.page_key === sp.key);
-          return existing || { page_key: sp.key, seo_title: null, seo_description: null, seo_keywords: null, canonical_path: null, og_image_url: null, schema_json: null, updated_at: null };
+          const fallback = { page_key: sp.key, seo_title: null, seo_description: null, seo_keywords: null, canonical_path: null, og_image_url: null, schema_json: null, updated_at: null };
+          return { ...(existing || fallback), label: sp.label, path: sp.path };
         });
         setPages(merged);
       }
@@ -303,7 +310,7 @@ function SeoPagesInner() {
 
       <SeoTable
         columns={[
-          { key: "page_key", label: "Page", render: (r) => <span style={{ fontWeight: 600, textTransform: "capitalize" }}>{r.page_key.replace(/_/g, " ")}</span> },
+          { key: "page_key", label: "Page", render: (r) => <span><span style={{ display: "block", fontWeight: 600 }}>{r.label || r.page_key.replace(/_/g, " ")}</span><span style={{ display: "block", fontSize: 11, color: "#94a3b8" }}>{r.path} • {r.page_key}</span></span> },
           { key: "seo_title", label: "Title", render: (r) => r.seo_title ? <span style={{ color: "#0f172a" }}>{r.seo_title.slice(0, 50)}{r.seo_title.length > 50 ? "..." : ""}</span> : <span style={{ color: "#cbd5e1" }}>Not set</span> },
           { key: "seo_description", label: "Description", render: (r) => r.seo_description ? <span style={{ color: "#475569" }}>{r.seo_description.slice(0, 60)}{r.seo_description.length > 60 ? "..." : ""}</span> : <span style={{ color: "#cbd5e1" }}>Not set</span> },
           { key: "updated_at", label: "Updated", render: (r) => r.updated_at ? new Date(r.updated_at).toLocaleDateString() : "—" },

@@ -49,8 +49,9 @@ New (Task 2 migration `seoctrl000001`):
 | `schema_enabled` | Boolean | `true` | gates `schema_json` rendering |
 | `meta_updated_at` | DateTime(tz) | — | stamped on every admin save |
 
-Known page keys: `home`, `courses_list`, `blog_list`, `about_us`, `about_iinm`,
-`contact_us`, `career`, `notice`, `micro_courses`.
+Known page keys editable in Pages SEO Admin: `home`, `courses_list`, `blog_list`,
+`about_us`, `about_iinm`, `contact_us`, `career`, `notice`, `micro_courses`,
+`admission`, `verification`, `webinar`.
 
 ### `redirects`
 

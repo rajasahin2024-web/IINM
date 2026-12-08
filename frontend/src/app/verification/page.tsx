@@ -1,41 +1,20 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
-import { serverFetch, isDbDown } from "@/lib/serverFetch";
-import { brandTitle, brandFromSiteName } from "@/lib/seo";
+import { getPageSeo } from "@/lib/seo";
 import AdmissionVerificationClient from "./AdmissionVerificationClient";
 
 const REVALIDATE = 300;
 
 export async function generateMetadata(): Promise<Metadata> {
-  const [site, pageMeta] = await Promise.all([
-    serverFetch("/settings/site", REVALIDATE),
-    serverFetch("/seo/pages/verification", REVALIDATE),
-  ]);
-
-  const baseUrl = site && !isDbDown(site) && (site as any).canonical_base_url
-    ? (site as any).canonical_base_url.replace(/\/$/, "")
-    : "https://iinmedu.com";
-  const siteName = site && !isDbDown(site) && (site as any).site_name || "IINM";
-  const brand = brandFromSiteName(siteName);
-
-  const rawTitle = pageMeta && !isDbDown(pageMeta) && (pageMeta as any).seo_title
-    ? (pageMeta as any).seo_title
-    : "Online Admission Verification";
-  const description = pageMeta && !isDbDown(pageMeta) && (pageMeta as any).seo_description
-    ? (pageMeta as any).seo_description
-    : "Verify student admission status, course enrollments, batch allocations, and academic credentials online. Official student verification portal of Indian Institute of New Media.";
-
-  return {
-    title: brandTitle(rawTitle, brand),
-    description,
-    alternates: { canonical: `${baseUrl}/verification` },
-    openGraph: {
-      title: brandTitle(rawTitle, brand).absolute,
-      description,
-      type: "website",
-      url: `${baseUrl}/verification`,
-    },
-  };
+  const { metadata } = await getPageSeo({
+    pageKey: "verification",
+    fallbackPath: "/verification",
+    fallbackTitle: "Online Admission Verification",
+    fallbackDescription:
+      "Verify student admission status, course enrollments, batch allocations, and academic credentials online. Official student verification portal of Indian Institute of New Media.",
+    revalidate: REVALIDATE,
+  });
+  return metadata;
 }
 
 /**

@@ -1,41 +1,20 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
-import { serverFetch, isDbDown } from "@/lib/serverFetch";
-import { brandTitle, brandFromSiteName } from "@/lib/seo";
+import { getPageSeo } from "@/lib/seo";
 import AdmissionClientView from "./AdmissionClientView";
 
 const REVALIDATE = 300;
 
 export async function generateMetadata(): Promise<Metadata> {
-  const [site, pageMeta] = await Promise.all([
-    serverFetch("/settings/site", REVALIDATE),
-    serverFetch("/seo/pages/admission", REVALIDATE),
-  ]);
-
-  const baseUrl = site && !isDbDown(site) && (site as any).canonical_base_url
-    ? (site as any).canonical_base_url.replace(/\/$/, "")
-    : "https://iinmedu.com";
-  const siteName = site && !isDbDown(site) && (site as any).site_name || "IINM";
-  const brand = brandFromSiteName(siteName);
-
-  const rawTitle = pageMeta && !isDbDown(pageMeta) && (pageMeta as any).seo_title
-    ? (pageMeta as any).seo_title
-    : "Online Admission & Slot Booking";
-  const description = pageMeta && !isDbDown(pageMeta) && (pageMeta as any).seo_description
-    ? (pageMeta as any).seo_description
-    : "Apply online and reserve your admission slot for AI, Automation, Digital Media, and Future Tech certification courses at IINM. Secure your batch seat with instant verification and official receipt.";
-
-  return {
-    title: brandTitle(rawTitle, brand),
-    description,
-    alternates: { canonical: `${baseUrl}/admission` },
-    openGraph: {
-      title: brandTitle(rawTitle, brand).absolute,
-      description,
-      type: "website",
-      url: `${baseUrl}/admission`,
-    },
-  };
+  const { metadata } = await getPageSeo({
+    pageKey: "admission",
+    fallbackPath: "/admission",
+    fallbackTitle: "Online Admission & Slot Booking",
+    fallbackDescription:
+      "Apply online and reserve your admission slot for AI, Automation, Digital Media, and Future Tech certification courses at IINM. Secure your batch seat with instant verification and official receipt.",
+    revalidate: REVALIDATE,
+  });
+  return metadata;
 }
 
 /**
