@@ -2,61 +2,38 @@ import type { Metadata } from "next";
 import { serverFetch, isDbDown } from "@/lib/serverFetch";
 import { buildOrganizationSchema } from "@/lib/schema";
 import JsonLd from "@/components/JsonLd";
+import { getPageSeo } from "@/lib/seo";
 
 const REVALIDATE = 60; // 1 min revalidation
 
+async function getSampleCertificateSeo() {
+  const cmsData = await serverFetch("/sample-certificate/data", REVALIDATE);
+  const data = cmsData && !isDbDown(cmsData) ? (cmsData as any) : null;
+  const seo = await getPageSeo({
+    pageKey: "sample_certificate",
+    fallbackPath: "/sample-certificate",
+    fallbackTitle: data?.seo_title || "Sample Certificates & Verified Credentials",
+    fallbackDescription:
+      data?.seo_description ||
+      "Inspect official sample certificates awarded by IINM for AI, Full Stack Cloud Engineering, Data Science, and Cyber Security. 100% verified online with tamper-proof QR codes.",
+    fallbackKeywords: data?.seo_keywords,
+    fallbackOgImage: data?.og_image_url,
+    revalidate: REVALIDATE,
+  });
+  return { data, seo };
+}
+
 export async function generateMetadata(): Promise<Metadata> {
-  const [site, certData] = await Promise.all([
-    serverFetch("/settings/site", REVALIDATE),
-    serverFetch("/sample-certificate/data", REVALIDATE),
-  ]);
-
-  const baseUrl = (site && !isDbDown(site) && (site as any).canonical_base_url)
-    ? (site as any).canonical_base_url.replace(/\/$/, "")
-    : "https://iinmedu.com";
-  const siteName = (site && !isDbDown(site) && (site as any).site_name) || "IINM";
-
-  const data = certData && !isDbDown(certData) ? (certData as any) : null;
-
-  const title = data?.seo_title || `Sample Certificates & Verified Credentials | ${siteName}`;
-  const description = data?.seo_description ||
-    `Inspect official sample certificates awarded by IINM for AI, Full Stack Cloud Engineering, Data Science, and Cyber Security. 100% verified online with tamper-proof QR codes.`;
-  const ogImage = data?.og_image_url || (site && !isDbDown(site) ? (site as any).og_image_url : undefined);
-
-  return {
-    title,
-    description,
-    keywords: data?.seo_keywords || undefined,
-    alternates: { canonical: `${baseUrl}/sample-certificate` },
-    openGraph: {
-      title,
-      description,
-      type: "website",
-      siteName: siteName,
-      url: `${baseUrl}/sample-certificate`,
-      images: ogImage ? [{ url: ogImage, width: 1200, height: 630 }] : undefined,
-    },
-    twitter: {
-      card: "summary_large_image",
-      title,
-      description,
-    },
-  };
+  const { seo } = await getSampleCertificateSeo();
+  return seo.metadata;
 }
 
 export default async function SampleCertificateLayout({ children }: { children: React.ReactNode }) {
-  const [site, certData, contact, seoSite] = await Promise.all([
-    serverFetch("/settings/site", REVALIDATE),
-    serverFetch("/sample-certificate/data", REVALIDATE),
+  const [{ seo: { site, baseUrl, customSchema }, data }, contact, seoSite] = await Promise.all([
+    getSampleCertificateSeo(),
     serverFetch("/contact/settings", REVALIDATE),
     serverFetch("/seo/site", REVALIDATE),
   ]);
-
-  const baseUrl = (site && !isDbDown(site) && (site as any).canonical_base_url)
-    ? (site as any).canonical_base_url.replace(/\/$/, "")
-    : "https://iinmedu.com";
-
-  const data = certData && !isDbDown(certData) ? (certData as any) : null;
 
   // Educational Organization Schema — built centrally from verified fields
   // (sameAs comes from admin-controlled social URLs, never hardcoded).
@@ -102,7 +79,7 @@ export default async function SampleCertificateLayout({ children }: { children: 
 
   return (
     <>
-      <JsonLd data={orgSchema} />
+      <JsonLd data={customSchema ? [orgSchema, customSchema] : orgSchema} />
       {faqSchema && <JsonLd data={faqSchema} />}
       {children}
     </>

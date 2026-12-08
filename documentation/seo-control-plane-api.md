@@ -50,8 +50,9 @@ New (Task 2 migration `seoctrl000001`):
 | `meta_updated_at` | DateTime(tz) | — | stamped on every admin save |
 
 Known page keys editable in Pages SEO Admin: `home`, `courses_list`, `blog_list`,
-`about_us`, `about_iinm`, `contact_us`, `career`, `notice`, `micro_courses`,
-`admission`, `verification`, `webinar`.
+`about_us`, `about_iinm`, `mission_vision`, `certification`, `sample_certificate`,
+`our_team`, `contact_us`, `career`, `notice`, `micro_courses`, `admission`,
+`verification`, `webinar`.
 
 ### `redirects`
 

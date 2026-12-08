@@ -58,7 +58,10 @@ export function brandTitle(
   title: string | null | undefined,
   brand: string
 ): { absolute: string } {
-  const clean = stripTitleBrand(title, brand);
+  let clean = stripTitleBrand(title, brand);
+  for (const alias of ["Indian Institute of New Media (IINM)", "Indian Institute of New Media"]) {
+    clean = stripTitleBrand(clean, alias);
+  }
   return { absolute: clean ? `${clean} | ${brand}` : brand };
 }
 
@@ -152,6 +155,9 @@ export interface PageSeoOptions {
   /** Default title/description when the admin has not set them. */
   fallbackTitle: string;
   fallbackDescription: string;
+  /** Optional content-managed fallbacks used before global site metadata. */
+  fallbackKeywords?: string | null;
+  fallbackOgImage?: string | null;
   /** ISR revalidate window in seconds (default 300). */
   revalidate?: number;
 }
@@ -205,7 +211,7 @@ export async function getPageSeo(opts: PageSeoOptions): Promise<PageSeoResult> {
   const rawTitle = meta?.seo_title || opts.fallbackTitle;
   const titleMeta = brandTitle(rawTitle, brand);
   const description = meta?.seo_description || opts.fallbackDescription;
-  const ogImageRaw = meta?.og_image_url || site?.og_image_url || null;
+  const ogImageRaw = meta?.og_image_url || opts.fallbackOgImage || site?.og_image_url || null;
   const ogImage = ogImageRaw && /^https?:\/\//i.test(ogImageRaw) ? ogImageRaw : null;
 
   // Robots: page-level controls win; fall back to the global default.
@@ -213,7 +219,7 @@ export async function getPageSeo(opts: PageSeoOptions): Promise<PageSeoResult> {
   const robotsIndex = meta?.robots_index ?? globalIndex;
   const robotsFollow = meta?.robots_follow ?? true;
 
-  const keywords = meta?.seo_keywords || null;
+  const keywords = meta?.seo_keywords || opts.fallbackKeywords || null;
 
   const metadata: Metadata = {
     title: titleMeta,
@@ -231,6 +237,11 @@ export async function getPageSeo(opts: PageSeoOptions): Promise<PageSeoResult> {
       siteName,
       url: canonicalUrl,
       images: ogImage ? [{ url: ogImage, width: 1200, height: 630 }] : undefined,
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: titleMeta.absolute,
+      description,
     },
   };
 
