@@ -4,6 +4,11 @@ import CourseDetailClient from "./CourseDetailClient";
 import { serverFetch, isDbDown } from "@/lib/serverFetch";
 import { API_BASE_URL as API } from "@/lib/config";
 import JsonLd from "@/components/JsonLd";
+import {
+  buildBreadcrumbSchema,
+  buildFaqSchema,
+  htmlToText,
+} from "@/lib/schema";
 
 // ── Revalidation: 5 minutes (same as before) ──
 const REVALIDATE = 300;
@@ -95,7 +100,7 @@ export default async function CourseDetailPage({ params }: { params: Promise<{ s
     : "https://iinmedu.com";
   const siteName = (site && !isDbDown(site) && (site as any).site_name) || "IINM";
 
-  // ── Course JSON-LD schema ──
+  // ── Course JSON-LD schema (only verified/accurate data is emitted) ──
   const courseSchema: Record<string, any> = {
     "@context": "https://schema.org",
     "@type": "Course",
@@ -106,32 +111,41 @@ export default async function CourseDetailPage({ params }: { params: Promise<{ s
   if (course.thumbnail_url) {
     courseSchema.image = course.thumbnail_url;
   }
+  if (course.skill_level) {
+    courseSchema.educationalLevel = course.skill_level;
+  }
+  const teaches = htmlToText(course.what_you_will_learn);
+  if (teaches) {
+    courseSchema.teaches = teaches;
+  }
+  if (course.is_free) {
+    courseSchema.isAccessibleForFree = true;
+  }
   // Provider
   courseSchema.provider = {
     "@type": "Organization",
     name: siteName,
     url: baseUrl,
   };
-  // Offers (pricing)
-  if (course.price != null) {
-    const price = course.discount_price != null ? course.discount_price : course.price;
+  // Offers (pricing) — availability + landing URL for Rich Results
+  if (course.is_free || course.price != null) {
+    const price = course.is_free ? 0 : (course.discount_price != null ? course.discount_price : course.price);
     courseSchema.offers = {
       "@type": "Offer",
       price: String(price),
       priceCurrency: course.currency || "INR",
+      availability: "https://schema.org/InStock",
+      url: `${baseUrl}/courses/${slug}`,
     };
-    if (course.is_free) {
-      courseSchema.offers = { "@type": "Offer", price: "0", priceCurrency: course.currency || "INR" };
-    }
   }
-  // Has Course Instance
-  courseSchema.hasCourseInstance = {
+  // Course instance — Google Rich Results requires `courseInstance`
+  courseSchema.courseInstance = {
     "@type": "CourseInstance",
     courseMode: "online",
   };
   // Instructors
   if (course.instructors && course.instructors.length > 0) {
-    courseSchema.hasCourseInstance.instructor = course.instructors.slice(0, 3).map((inst: any) => ({
+    courseSchema.courseInstance.instructor = course.instructors.slice(0, 3).map((inst: any) => ({
       "@type": "Person",
       name: inst.name,
       ...(inst.social_linkedin ? { sameAs: inst.social_linkedin } : {}),
@@ -139,39 +153,26 @@ export default async function CourseDetailPage({ params }: { params: Promise<{ s
   }
 
   // ── FAQPage JSON-LD schema (AEO) ──
-  // Merge structured CourseFaq (from /faqs endpoint) with extended.faqs
+  // Merge structured CourseFaq (from /faqs endpoint) with extended.faqs —
+  // both render visibly on the page, so the schema matches visible content.
   let allFaqs: any[] = [];
   if (Array.isArray(faqs) && faqs.length > 0) {
     allFaqs = faqs;
   } else if (course.extended?.faqs && Array.isArray(course.extended.faqs)) {
     allFaqs = course.extended.faqs;
   }
-  const faqSchema = allFaqs.length > 0
-    ? {
-        "@context": "https://schema.org",
-        "@type": "FAQPage",
-        mainEntity: allFaqs.map((f: any) => ({
-          "@type": "Question",
-          name: f.question || f.q || "",
-          acceptedAnswer: { "@type": "Answer", text: f.answer || f.a || "" },
-        })),
-      }
-    : null;
+  const faqSchema = buildFaqSchema(allFaqs);
 
   // ── Breadcrumb JSON-LD ──
-  const breadcrumbSchema = {
-    "@context": "https://schema.org",
-    "@type": "BreadcrumbList",
-    itemListElement: [
-      { "@type": "ListItem", position: 1, name: "Home", item: baseUrl },
-      { "@type": "ListItem", position: 2, name: "Courses", item: `${baseUrl}/courses` },
-      { "@type": "ListItem", position: 3, name: course.title, item: `${baseUrl}/courses/${slug}` },
-    ],
-  };
+  const breadcrumbSchema = buildBreadcrumbSchema([
+    { name: "Home", url: baseUrl },
+    { name: "Courses", url: `${baseUrl}/courses` },
+    { name: course.title, url: `${baseUrl}/courses/${slug}` },
+  ]);
 
   return (
     <>
-      <JsonLd data={faqSchema ? [courseSchema, faqSchema, breadcrumbSchema] : [courseSchema, breadcrumbSchema]} />
+      <JsonLd data={[courseSchema, faqSchema, breadcrumbSchema].filter(Boolean)} />
       <CourseDetailClient slug={slug} initialData={course} />
     </>
   );

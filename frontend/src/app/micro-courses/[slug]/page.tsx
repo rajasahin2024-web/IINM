@@ -4,6 +4,7 @@ import MicroCourseLanding from "./MicroCourseLanding";
 import { serverFetch, isDbDown } from "@/lib/serverFetch";
 import { API_BASE_URL as API } from "@/lib/config";
 import JsonLd from "@/components/JsonLd";
+import { htmlToText } from "@/lib/schema";
 
 const REVALIDATE = 300;
 
@@ -87,16 +88,30 @@ export default async function MicroCoursePage({ params }: { params: Promise<{ sl
     description: course.seo_description || course.description || "",
     url: `${baseUrl}/micro-courses/${slug}`,
     provider: { "@type": "Organization", name: siteName, url: baseUrl },
-    hasCourseInstance: { "@type": "CourseInstance", courseMode: "online" },
+    // Google Rich Results requires `courseInstance`
+    courseInstance: { "@type": "CourseInstance", courseMode: "online" },
   };
   if (course.thumbnail_url) {
     courseSchema.image = course.thumbnail_url;
   }
-  if (course.price != null) {
+  if (course.skill_level) {
+    courseSchema.educationalLevel = course.skill_level;
+  }
+  const teaches = htmlToText(course.what_you_will_learn);
+  if (teaches) {
+    courseSchema.teaches = teaches;
+  }
+  if (course.is_free) {
+    courseSchema.isAccessibleForFree = true;
+  }
+  if (course.is_free || course.price != null) {
+    const price = course.is_free ? 0 : (course.discount_price ?? course.price);
     courseSchema.offers = {
       "@type": "Offer",
-      price: String(course.is_free ? 0 : course.discount_price ?? course.price),
+      price: String(price),
       priceCurrency: course.currency || "INR",
+      availability: "https://schema.org/InStock",
+      url: `${baseUrl}/micro-courses/${slug}`,
     };
   }
 

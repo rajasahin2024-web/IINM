@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import PublicNavbar from "@/components/PublicNavbar";
 import PublicFooter from "@/components/PublicFooter";
@@ -218,8 +217,17 @@ function useCountdown(validTill: string | null | undefined) {
 /* ─────────────────────────────────────────
    Admission Portal Client View Component
 ───────────────────────────────────────── */
-export default function AdmissionClientView() {
-  const searchParams = useSearchParams();
+export interface AdmissionClientViewProps {
+  /** ?course= URL param, resolved on the server (pre-select a course by slug). */
+  initialCourseParam: string;
+  /** ?course_id= URL param, resolved on the server (pre-select a course by id). */
+  initialCourseIdParam: string;
+}
+
+export default function AdmissionClientView({
+  initialCourseParam,
+  initialCourseIdParam,
+}: AdmissionClientViewProps) {
   const [step, setStep] = useState(0); // 0=Course, 1=Applicant & Location, 2=Batch, 3=Pay, 4=Receipt
   const [config, setConfig] = useState<SlotBookingConfig | null>(null);
   const [courses, setCourses] = useState<Course[]>([]);
@@ -300,9 +308,10 @@ export default function AdmissionClientView() {
       const courseList: Course[] = Array.isArray(data) ? data : [];
       setCourses(courseList);
 
-      // Pre-selection check from URL query params
-      const courseParam = searchParams.get("course");
-      const courseIdParam = searchParams.get("course_id");
+      // Pre-selection from URL query params (resolved on the server so the
+      // page renders dynamically and the portal content is in the SSR HTML)
+      const courseParam = initialCourseParam;
+      const courseIdParam = initialCourseIdParam;
 
       if (courseIdParam) {
         const matched = courseList.find((c) => c.id === Number(courseIdParam));
@@ -322,7 +331,8 @@ export default function AdmissionClientView() {
     } finally {
       setCoursesLoading(false);
     }
-  }, [searchParams]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Fetch batches when selected course changes
   const fetchBatches = useCallback(async (cid: number) => {

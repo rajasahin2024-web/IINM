@@ -702,8 +702,9 @@ export default function FounderDeskSection({ initialData }: { initialData?: Foun
               </div>
             </div>
 
-            {/* Title with Typewriter */}
-            <h1 className="fd-hero-title-h1">
+            {/* Title with Typewriter — h2: the homepage's single <h1>
+               belongs to the hero slider (one primary H1 per page). */}
+            <h2 className="fd-hero-title-h1">
               {data.title}{" "}
               <span
                 style={{
@@ -726,7 +727,7 @@ export default function FounderDeskSection({ initialData }: { initialData?: Foun
               >
                 |
               </span>
-            </h1>
+            </h2>
 
             {/* Description */}
             <p className="fd-hero-desc-p">{data.description}</p>

@@ -1,4 +1,5 @@
 import { serverFetch, isDbDown } from "@/lib/serverFetch";
+import { buildItemListSchema } from "@/lib/schema";
 import PublicNavbar from "@/components/PublicNavbar";
 import PublicFooter from "@/components/PublicFooter";
 import JsonLd from "@/components/JsonLd";
@@ -30,7 +31,7 @@ export default async function BlogListingPage() {
     ? (site as any).site_name
     : "IINM";
 
-  // ── JSON-LD: Blog hub + Breadcrumb ──
+  // ── JSON-LD: Blog hub + ItemList of the posts visible on this page + Breadcrumb ──
   const blogSchema = {
     "@context": "https://schema.org",
     "@type": "Blog",
@@ -39,6 +40,12 @@ export default async function BlogListingPage() {
     description: "Insights, tutorials, and stories on AI, programming, and the future of learning.",
     publisher: { "@type": "Organization", name: siteName },
   };
+  const itemListSchema = buildItemListSchema(
+    `${siteName} Blog — Latest Posts`,
+    initialPosts
+      .filter((p: any) => p?.slug && p?.title)
+      .map((p: any) => ({ name: p.title, url: `${baseUrl}/blog/${p.slug}` }))
+  );
   const breadcrumbSchema = {
     "@context": "https://schema.org",
     "@type": "BreadcrumbList",
@@ -50,7 +57,7 @@ export default async function BlogListingPage() {
 
   return (
     <>
-      <JsonLd data={[blogSchema, breadcrumbSchema]} />
+      <JsonLd data={[blogSchema, itemListSchema, breadcrumbSchema].filter(Boolean)} />
       <div style={{ minHeight: "100vh", background: "#f8fafc", fontFamily: "'Inter','Segoe UI',system-ui,sans-serif" }}>
         <PublicNavbar />
 

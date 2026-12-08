@@ -6,6 +6,7 @@ import AnalyticsScripts from "@/components/AnalyticsScripts";
 import MaintenanceGuard from "@/components/MaintenanceGuard";
 import FomoNotification from "@/components/FomoNotification";
 import { serverFetch, isDbDown } from "@/lib/serverFetch";
+import { brandFromSiteName } from "@/lib/seo";
 
 const inter = Inter({ subsets: ["latin"], weight: ["400", "500", "600", "700", "800"], variable: "--font-inter" });
 const playfair = Playfair_Display({ subsets: ["latin"], weight: ["400", "500", "600", "700"], variable: "--font-playfair" });
@@ -32,21 +33,25 @@ export async function generateMetadata(): Promise<Metadata> {
       ? site.og_image_url
       : undefined
     : undefined;
+  // Title suffix uses the SHORT brand. The admin site_name may embed a
+  // tagline ("IINM | AI Courses, Automation Training & …") — using it
+  // verbatim in the template made every page title carry the full tagline
+  // and duplicate the brand (audit L1).
+  const brand = brandFromSiteName(site.site_name);
   return {
     metadataBase: new URL(baseUrl),
     title: {
-      default: site.site_name || "IINM",
-      template: `%s | ${site.site_name || "IINM"}`,
+      default: brand,
+      template: `%s | ${brand}`,
     },
     description: site.meta_description || "AI-Powered Connected Learning Platform",
     keywords: site.meta_description ? undefined : undefined,
     icons: faviconUrl ? { icon: faviconUrl } : undefined,
-    alternates: {
-      canonical: baseUrl,
-      languages: {
-        "en-IN": baseUrl,
-      },
-    },
+    // NOTE: no sitewide `alternates.canonical` here — a root-level canonical
+    // leaks the homepage URL onto every page that doesn't override it
+    // (admission/verification/webinar were inheriting the homepage as their
+    // canonical). Each page sets its own self-canonical instead. Sitewide
+    // hreflang is intentionally omitted until real localized pages exist.
     verification: {
       google: site.google_site_verification || undefined,
       other: site.bing_webmaster_id

@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
-import { useSearchParams, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import {
   Search,
   CheckCircle,
@@ -82,8 +82,13 @@ interface VerificationData {
   };
 }
 
-export default function AdmissionVerificationClient() {
-  const searchParams = useSearchParams();
+export interface AdmissionVerificationClientProps {
+  /** ?reg=/?q=/?id=/?query= URL param, resolved on the server — auto-runs
+   *  the verification lookup after hydration. */
+  initialQuery: string;
+}
+
+export default function AdmissionVerificationClient({ initialQuery }: AdmissionVerificationClientProps) {
   const router = useRouter();
 
   const [queryInput, setQueryInput] = useState("");
@@ -138,17 +143,14 @@ export default function AdmissionVerificationClient() {
   }, []);
 
   useEffect(() => {
-    const regParam =
-      searchParams.get("reg") ||
-      searchParams.get("q") ||
-      searchParams.get("id") ||
-      searchParams.get("query");
+    const regParam = initialQuery;
 
     if (regParam) {
       setQueryInput(regParam);
       handleSearch(regParam);
     }
-  }, [searchParams, handleSearch]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialQuery]);
 
   const onSubmit = (e: React.FormEvent) => {
     e.preventDefault();

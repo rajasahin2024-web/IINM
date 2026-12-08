@@ -15,8 +15,8 @@ Rollback note: downgrade() only removes columns introduced by THIS migration.
 Never run alembic downgrade on production without a verified backup and
 explicit approval (see .devin/rules/migration-rules.md).
 
-Revision ID: n3o4p5q6r7s8
-Revises: m2n3o4p5q6r7
+Revision ID: seoctrl000001
+Revises: n3o4p5q6r7s8
 Create Date: 2026-12-08 07:00:00.000000
 
 """
@@ -26,8 +26,8 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision: str = 'n3o4p5q6r7s8'
-down_revision: Union[str, Sequence[str], None] = 'm2n3o4p5q6r7'
+revision: str = 'seoctrl000001'
+down_revision: Union[str, Sequence[str], None] = 'n3o4p5q6r7s8'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
@@ -82,10 +82,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    bind = op.get_bind()
-    for col_name, _col_type in reversed(SEO_PAGE_META_COLS):
-        if _column_exists(bind, 'seo_page_meta', col_name):
-            op.drop_column('seo_page_meta', col_name)
-    for col_name, _col_type in reversed(SITE_SETTINGS_COLS):
-        if _column_exists(bind, 'site_settings', col_name):
-            op.drop_column('site_settings', col_name)
+    # Irreversible by policy: dropping these columns could destroy admin-managed
+    # SEO data. Roll forward or restore from backup instead; never drop them in
+    # a production downgrade path.
+    pass

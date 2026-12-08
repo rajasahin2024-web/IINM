@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { serverFetch, isDbDown } from "@/lib/serverFetch";
+import { buildOrganizationSchema } from "@/lib/schema";
 import JsonLd from "@/components/JsonLd";
 
 const REVALIDATE = 60; // 1 min revalidation
@@ -44,34 +45,28 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function SampleCertificateLayout({ children }: { children: React.ReactNode }) {
-  const [site, certData] = await Promise.all([
+  const [site, certData, contact, seoSite] = await Promise.all([
     serverFetch("/settings/site", REVALIDATE),
     serverFetch("/sample-certificate/data", REVALIDATE),
+    serverFetch("/contact/settings", REVALIDATE),
+    serverFetch("/seo/site", REVALIDATE),
   ]);
 
   const baseUrl = (site && !isDbDown(site) && (site as any).canonical_base_url)
     ? (site as any).canonical_base_url.replace(/\/$/, "")
     : "https://iinmedu.com";
-  const siteName = (site && !isDbDown(site) && (site as any).site_name) || "IINM";
-  const logoUrl = (site && !isDbDown(site) && (site as any).logo_url)
-    ? ((site as any).logo_url.startsWith("http") ? (site as any).logo_url : undefined)
-    : undefined;
 
   const data = certData && !isDbDown(certData) ? (certData as any) : null;
 
-  // Educational Organization Schema
-  const orgSchema = {
-    "@context": "https://schema.org",
-    "@type": "EducationalOrganization",
-    name: siteName,
-    url: baseUrl,
-    logo: logoUrl,
-    description: data?.seo_description || undefined,
-    sameAs: [
-      "https://www.linkedin.com/company/iinmedu",
-      "https://twitter.com/iinmedu",
-      "https://www.facebook.com/iinmedu",
-    ],
+  // Educational Organization Schema — built centrally from verified fields
+  // (sameAs comes from admin-controlled social URLs, never hardcoded).
+  const orgSchema: Record<string, unknown> = {
+    ...buildOrganizationSchema({
+      baseUrl,
+      site: site && !isDbDown(site) ? site : null,
+      orgIdentity: seoSite && !isDbDown(seoSite) ? seoSite : null,
+      contact: contact && !isDbDown(contact) ? contact : null,
+    }),
     knowsAbout: [
       "Artificial Intelligence Specialization",
       "Full Stack Cloud Engineering",

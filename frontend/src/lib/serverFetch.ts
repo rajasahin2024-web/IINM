@@ -51,7 +51,14 @@ export async function serverFetch(
       return null;
     }
 
-    return await res.json();
+    try {
+      return await res.json();
+    } catch {
+      // 200 with an empty/invalid body — treat as "no data", not a crash.
+      // Some public endpoints (e.g. leadership/public, about/core-values)
+      // reply 200 with an empty body when no rows exist.
+      return null;
+    }
   } catch {
     // Network error — backend unreachable or timed out
     return { __dbDown: true };

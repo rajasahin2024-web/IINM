@@ -1,8 +1,7 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
-import { useSearchParams, useRouter } from "next/navigation";
 import PublicNavbar from "@/components/PublicNavbar";
 import PublicFooter from "@/components/PublicFooter";
 import { BASE_URL } from "@/lib/config";
@@ -62,14 +61,23 @@ function getCategoryPill(cat: string) {
   }
 }
 
-export default function NoticeBoardClient() {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const queryId = searchParams.get("id");
+export interface NoticeBoardClientProps {
+  /** Active notices, server-fetched so the board is in the initial HTML. */
+  initialNotices: NoticeData[];
+  /** Notice category names (without the leading "All"), server-fetched. */
+  initialCategories: string[];
+  /** ?id= URL param — opens the notice detail modal after hydration. */
+  initialNoticeId: string;
+}
 
-  const [notices, setNotices] = useState<NoticeData[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [categories, setCategories] = useState<string[]>([]);
+export default function NoticeBoardClient({
+  initialNotices,
+  initialCategories,
+  initialNoticeId,
+}: NoticeBoardClientProps) {
+  const [notices, setNotices] = useState<NoticeData[]>(initialNotices || []);
+  const [loading, setLoading] = useState(false);
+  const [categories, setCategories] = useState<string[]>(["All", ...(initialCategories || [])]);
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -78,36 +86,9 @@ export default function NoticeBoardClient() {
   const [modalLoading, setModalLoading] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
 
-  // Fetch all public notices and categories
-  const fetchData = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [noticesRes, catsRes] = await Promise.all([
-        fetch(`${BASE_URL}/api/notices/public?limit=100`),
-        fetch(`${BASE_URL}/api/notices/categories`),
-      ]);
-
-      if (noticesRes.ok) {
-        const data = await noticesRes.json();
-        setNotices(data.items || []);
-      }
-      if (catsRes.ok) {
-        const cats = await catsRes.json();
-        setCategories(["All", ...cats]);
-      }
-    } catch (err) {
-      console.error("Failed to load notices:", err);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
+  // Handle direct URL query string parameter (?id=123), resolved on the server
   useEffect(() => {
-    fetchData();
-  }, [fetchData]);
-
-  // Handle direct URL query string parameter (?id=123)
-  useEffect(() => {
+    const queryId = initialNoticeId;
     if (!queryId) {
       setModalNotice(null);
       return;
@@ -117,7 +98,7 @@ export default function NoticeBoardClient() {
     if (isNaN(idNum)) return;
 
     // Check if notice already loaded in memory
-    const existing = notices.find((n) => n.id === idNum);
+    const existing = (initialNotices || []).find((n) => n.id === idNum);
     if (existing) {
       setModalNotice(existing);
     } else {
@@ -138,7 +119,8 @@ export default function NoticeBoardClient() {
           setModalLoading(false);
         });
     }
-  }, [queryId, notices]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialNoticeId]);
 
   // Open modal & update query string cleanly
   const handleOpenNotice = (notice: NoticeData) => {

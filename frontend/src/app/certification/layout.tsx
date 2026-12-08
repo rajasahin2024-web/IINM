@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { serverFetch, isDbDown } from "@/lib/serverFetch";
+import { buildOrganizationEntity } from "@/lib/schema";
 import JsonLd from "@/components/JsonLd";
 
 const REVALIDATE = 60; // 1 min revalidation
@@ -44,22 +45,21 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function CertificationLayout({ children }: { children: React.ReactNode }) {
-  const [site, certData] = await Promise.all([
+  const [site, certData, contact, seoSite] = await Promise.all([
     serverFetch("/settings/site", REVALIDATE),
     serverFetch("/certification/data", REVALIDATE),
+    serverFetch("/contact/settings", REVALIDATE),
+    serverFetch("/seo/site", REVALIDATE),
   ]);
 
   const baseUrl = (site && !isDbDown(site) && (site as any).canonical_base_url)
     ? (site as any).canonical_base_url.replace(/\/$/, "")
     : "https://iinmedu.com";
   const siteName = (site && !isDbDown(site) && (site as any).site_name) || "IINM";
-  const logoUrl = (site && !isDbDown(site) && (site as any).logo_url)
-    ? ((site as any).logo_url.startsWith("http") ? (site as any).logo_url : undefined)
-    : undefined;
 
   const data = certData && !isDbDown(certData) ? (certData as any) : null;
 
-  // 1. Institutional Schema
+  // 1. Institutional Schema — mainEntity built centrally from verified fields.
   const institutionalSchema = {
     "@context": "https://schema.org",
     "@type": "AboutPage",
@@ -67,10 +67,12 @@ export default async function CertificationLayout({ children }: { children: Reac
     "url": `${baseUrl}/certification`,
     "description": data?.seo_description || `Official certifications, accreditation standards, and legal trust documents of ${siteName}.`,
     "mainEntity": {
-      "@type": "EducationalOrganization",
-      "name": siteName,
-      "url": baseUrl,
-      ...(logoUrl ? { "logo": { "@type": "ImageObject", "url": logoUrl } } : {}),
+      ...buildOrganizationEntity({
+        baseUrl,
+        site: site && !isDbDown(site) ? site : null,
+        orgIdentity: seoSite && !isDbDown(seoSite) ? seoSite : null,
+        contact: contact && !isDbDown(contact) ? contact : null,
+      }),
       "knowsAbout": [
         "ISO 9001:2015 Certification",
         "MSME Udyam Registration",

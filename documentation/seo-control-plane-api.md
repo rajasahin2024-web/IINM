@@ -38,7 +38,7 @@ becomes visible in public output.
 Existing: `page_key` (unique), `seo_title`, `seo_description`, `seo_keywords`,
 `canonical_path`, `og_image_url`, `schema_json`, `updated_at`.
 
-New (Task 2 migration `n3o4p5q6r7s8`):
+New (Task 2 migration `seoctrl000001`):
 
 | Column | Type | Default when NULL | Notes |
 |---|---|---|---|
@@ -200,11 +200,12 @@ after the backend write. Task 7's admin guide should quote these windows verbati
 
 ## 5. Migration & rollback
 
-- Migration: `backend/migrations/versions/20261208_0700_n3o4p5q6r7s8_seo_control_plane_v2.py`
-  (revision `n3o4p5q6r7s8`, down_revision `m2n3o4p5q6r7`).
+- Migration: `backend/migrations/versions/20261208_0710_seoctrl000001_seo_control_plane_v2.py`
+  (revision `seoctrl000001`, down_revision `n3o4p5q6r7s8`).
 - Additive only (nullable columns); idempotent; no data modified.
 - Backup before production: `pg_dump` per `.devin/rules/migration-rules.md`.
-- `downgrade()` drops only the columns this migration added — never run on
-  production without verified backup + explicit approval.
+- `downgrade()` is intentionally a no-op because dropping these columns could
+  destroy admin-managed SEO data; rollback is code roll-forward or verified
+  backup restore, never column drops on production.
 - Deploy order: backend migration → backend deploy → frontend deploy
   (cache invalidation happens automatically on first admin save).

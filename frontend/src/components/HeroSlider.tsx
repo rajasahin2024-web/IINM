@@ -588,43 +588,48 @@ export default function HeroSlider({ initialData }: HeroSliderProps) {
             </div>
           </div>
 
-          {/* Large Header */}
+          {/* Large Header — exactly ONE <h1> per page (SEO): the first slide
+              renders as <h1>, every other slide renders as a visually
+              identical <h2> so the slider never emits multiple H1s. */}
           <div className="hero-title-container">
-            {heroData.slides.map((s, idx) => (
-              <h1
-                key={idx}
-                className="hero-title-h1"
-                style={{
-                  position: idx === currentSlide ? "relative" : "absolute",
-                  top: 0,
-                  left: 0,
-                  opacity: idx === currentSlide ? 1 : 0,
-                  visibility: idx === currentSlide ? "visible" : "hidden",
-                  transform: idx === currentSlide ? "translateY(0px)" : "translateY(12px)",
-                  pointerEvents: idx === currentSlide ? "auto" : "none",
-                  zIndex: idx === currentSlide ? 2 : 0,
-                }}
-              >
-                {s.title.includes(s.highlightText) ? (
-                  <>
-                    {s.title.split(s.highlightText)[0]}
-                    <span
-                      style={{
-                        background: "linear-gradient(135deg, #e63946 0%, #a21824 100%)",
-                        WebkitBackgroundClip: "text",
-                        WebkitTextFillColor: "transparent",
-                        display: "inline-block",
-                      }}
-                    >
-                      {s.highlightText}
-                    </span>
-                    {s.title.split(s.highlightText)[1]}
-                  </>
-                ) : (
-                  s.title
-                )}
-              </h1>
-            ))}
+            {heroData.slides.map((s, idx) => {
+              const Heading = idx === 0 ? "h1" : "h2";
+              return (
+                <Heading
+                  key={idx}
+                  className="hero-title-h1"
+                  style={{
+                    position: idx === currentSlide ? "relative" : "absolute",
+                    top: 0,
+                    left: 0,
+                    opacity: idx === currentSlide ? 1 : 0,
+                    visibility: idx === currentSlide ? "visible" : "hidden",
+                    transform: idx === currentSlide ? "translateY(0px)" : "translateY(12px)",
+                    pointerEvents: idx === currentSlide ? "auto" : "none",
+                    zIndex: idx === currentSlide ? 2 : 0,
+                  }}
+                >
+                  {s.title.includes(s.highlightText) ? (
+                    <>
+                      {s.title.split(s.highlightText)[0]}
+                      <span
+                        style={{
+                          background: "linear-gradient(135deg, #e63946 0%, #a21824 100%)",
+                          WebkitBackgroundClip: "text",
+                          WebkitTextFillColor: "transparent",
+                          display: "inline-block",
+                        }}
+                      >
+                        {s.highlightText}
+                      </span>
+                      {s.title.split(s.highlightText)[1]}
+                    </>
+                  ) : (
+                    s.title
+                  )}
+                </Heading>
+              );
+            })}
           </div>
 
           {/* Description */}
