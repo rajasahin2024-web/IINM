@@ -68,25 +68,58 @@ function CopyUrl({ slug }: { slug: string }) {
 /* ─── Featured Image Drag & Drop ─── */
 function FeaturedImagePicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const [dragging, setDragging] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [uploadErr, setUploadErr] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
-  const readFile = (file: File) => { const r = new FileReader(); r.onload = e => onChange(e.target?.result as string); r.readAsDataURL(file); };
-  const onDrop = (e: React.DragEvent) => { e.preventDefault(); setDragging(false); const f = e.dataTransfer.files[0]; if (f?.type.startsWith("image/")) readFile(f); };
+
+  // Upload to R2 instead of storing a base64 data URI (IIN-188): data-URI
+  // featured images were embedded into og:image/JSON-LD/RSC payload and made
+  // Privacy/Terms pages multi-megabyte.
+  const uploadFile = async (file: File) => {
+    setUploadErr("");
+    if (!file.type.startsWith("image/")) { setUploadErr("Please choose an image file."); return; }
+    if (file.size > 5 * 1024 * 1024) { setUploadErr("Image is larger than 5MB. Please use a smaller image."); return; }
+    setUploading(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const res = await apiFetch(`${API_BASE_URL}/settings/site/upload`, { method: "POST", body: formData });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.url) onChange(data.url);
+        else setUploadErr("Upload succeeded but no URL was returned.");
+      } else {
+        setUploadErr("Image upload failed. Please try again.");
+      }
+    } catch {
+      setUploadErr("Image upload failed (network error). Please try again.");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const onDrop = (e: React.DragEvent) => { e.preventDefault(); setDragging(false); const f = e.dataTransfer.files[0]; if (f) uploadFile(f); };
   return (
     <div>
       <div
         onDragOver={e => { e.preventDefault(); setDragging(true); }}
         onDragLeave={() => setDragging(false)}
         onDrop={onDrop}
-        onClick={() => !value && fileRef.current?.click()}
+        onClick={() => !value && !uploading && fileRef.current?.click()}
         style={{
           border: `1px dashed ${dragging ? C.navy : C.gray400}`,
           borderRadius: 4, padding: value ? 0 : "18px 10px",
-          textAlign: "center", cursor: value ? "default" : "pointer",
+          textAlign: "center", cursor: value || uploading ? "default" : "pointer",
           background: dragging ? "#f0f4ff" : C.gray50,
-          transition: "all 0.15s", overflow: "hidden",
+          transition: "all 0.15s", overflow: "hidden", opacity: uploading ? 0.6 : 1,
         }}
       >
-        {value ? (
+        {uploading ? (
+          <div style={{ padding: "18px 10px" }}>
+            <div style={{ width: 22, height: 22, border: "3px solid #e2e8f0", borderTopColor: C.navy, borderRadius: "50%", animation: "aib-spin 0.8s linear infinite", margin: "0 auto 6px" }} />
+            <div style={{ fontSize: 12, color: C.gray500, fontWeight: 600 }}>Uploading…</div>
+          </div>
+        ) : value ? (
           <div style={{ position: "relative" }}>
             <img src={value} alt="" style={{ width: "100%", maxHeight: 140, objectFit: "cover", display: "block" }} />
             <button onClick={e => { e.stopPropagation(); onChange(""); }} style={{ position: "absolute", top: 5, right: 5, background: "rgba(0,0,0,0.65)", color: "#fff", border: "none", borderRadius: 3, width: 22, height: 22, cursor: "pointer", fontSize: 12 }}>✕</button>
@@ -96,11 +129,12 @@ function FeaturedImagePicker({ value, onChange }: { value: string; onChange: (v:
           <>
             <div style={{ fontSize: 24, marginBottom: 4 }}>🖼️</div>
             <div style={{ fontSize: 12, color: C.gray500, fontWeight: 600 }}>Drop image here or click</div>
-            <div style={{ fontSize: 11, color: C.gray400 }}>Optional featured image</div>
+            <div style={{ fontSize: 11, color: C.gray400 }}>Uploads to CDN · optional</div>
           </>
         )}
       </div>
-      <input ref={fileRef} type="file" accept="image/*" style={{ display: "none" }} onChange={e => { const f = e.target.files?.[0]; if (f) readFile(f); }} />
+      {uploadErr && <div style={{ fontSize: 11, color: "#b91c1c", marginTop: 4 }}>{uploadErr}</div>}
+      <input ref={fileRef} type="file" accept="image/*" style={{ display: "none" }} onChange={e => { const f = e.target.files?.[0]; if (f) uploadFile(f); }} />
       <input value={value.startsWith("data:") ? "" : value} onChange={e => onChange(e.target.value)} placeholder="…or paste image URL" style={{ ...inputSx, fontSize: 12, marginTop: 6, color: C.gray500 }} />
     </div>
   );
@@ -221,6 +255,7 @@ function PageEditor() {
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100vh", background: C.gray50 }}>
       <style>{`
+        @keyframes aib-spin { to { transform: rotate(360deg); } }
         .sidebar-section { background: #fff; border: 1px solid ${C.gray200}; border-radius: 4px; padding: 14px; margin-bottom: 10px; }
         select, textarea, input { border-radius: 4px; }
         select:focus, textarea:focus, input:focus { outline: none; border-color: ${C.navy} !important; box-shadow: 0 0 0 2px rgba(10,22,40,0.08) !important; }

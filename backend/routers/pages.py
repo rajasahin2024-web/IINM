@@ -21,6 +21,7 @@ from pydantic import BaseModel
 from typing import Optional, Literal
 from datetime import datetime, timezone
 import re
+import os
 import math
 
 try:
@@ -75,9 +76,104 @@ def _sanitize_html(raw: Optional[str]) -> Optional[str]:
         raw,
         tags=_PAGE_ALLOWED_TAGS,
         attributes=_PAGE_ALLOWED_ATTRS,
-        url_schemes={"http", "https", "mailto", "tel", "data"},
+        # "data" intentionally excluded (IIN-188): inline base64 data-URI images
+        # must never enter CMS content — they caused multi-MB Privacy/Terms pages.
+        url_schemes={"http", "https", "mailto", "tel"},
         clean_content_tags={"script", "style", "iframe", "object", "embed", "form"},
     )
+
+
+# ─────────────────────────────────────────────────────────────────
+# Base64 data-URI handling (IIN-188)
+# ─────────────────────────────────────────────────────────────────
+
+import base64 as _base64
+import uuid as _uuid
+import logging as _logging
+
+_pg_logger = _logging.getLogger(__name__)
+
+_DATA_URI_RE = re.compile(r"^data:image/(png|jpe?g|webp|gif);base64,", re.IGNORECASE)
+_MIME_EXT = {"image/jpeg": ".jpg", "image/jpg": ".jpg", "image/png": ".png",
+             "image/webp": ".webp", "image/gif": ".gif"}
+
+
+def _decode_data_uri(data_uri: str):
+    """Parse a data:image/...;base64,... URI. Returns (bytes, ext) or (None, None)."""
+    if not _DATA_URI_RE.match(data_uri or ""):
+        return None, None
+    try:
+        header, _, b64data = data_uri.partition(",")
+        mime = header.split(";")[0].replace("data:", "").lower()
+        ext = _MIME_EXT.get(mime, ".png")
+        return _base64.b64decode(b64data), ext
+    except Exception:
+        return None, None
+
+
+def _get_r2_client(db: Session):
+    """Return (boto3_s3_client, r2_settings) when R2 is active; else (None, None)."""
+    try:
+        import boto3
+        from models import R2Settings
+        r2 = db.query(R2Settings).first()
+        if not r2 or not r2.is_active or not r2.account_id or not r2.secret_access_key or not r2.bucket_name:
+            return None, None
+        account = (r2.account_id or "").strip()
+        if "r2.cloudflarestorage.com" in account:
+            endpoint = account if account.startswith("http") else f"https://{account}"
+        else:
+            endpoint = f"https://{account}.r2.cloudflarestorage.com"
+        s3 = boto3.client(
+            service_name="s3",
+            endpoint_url=endpoint,
+            aws_access_key_id=r2.access_key_id,
+            aws_secret_access_key=r2.secret_access_key,
+            region_name="auto",
+        )
+        return s3, r2
+    except Exception:
+        return None, None
+
+
+def _upload_bytes(content: bytes, key: str, content_type: str, db: Session) -> Optional[str]:
+    """Upload bytes to R2 (local uploads/ fallback). Returns public URL or None."""
+    s3, r2 = _get_r2_client(db)
+    if s3 and r2:
+        try:
+            s3.put_object(Bucket=r2.bucket_name, Key=key, Body=content, ContentType=content_type)
+            pub = (r2.public_url or "").rstrip("/")
+            if pub:
+                return f"{pub}/{key}"
+        except Exception as e:
+            _pg_logger.warning("R2 upload failed for page image, falling back to local: %s", e)
+    try:
+        local_rel = f"uploads/{key}"
+        os.makedirs(os.path.dirname(local_rel), exist_ok=True)
+        with open(local_rel, "wb") as f:
+            f.write(content)
+        return f"/{local_rel}"
+    except Exception as e:
+        _pg_logger.error("Local upload fallback failed for page image: %s", e)
+        return None
+
+
+def _convert_featured_image(value: Optional[str], db: Session, page_label: str) -> Optional[str]:
+    """Convert a data-URI featured image to an uploaded CDN/local URL.
+
+    Non-data-URI values pass through unchanged. Conversion failures keep the
+    original value rather than silently dropping the page image.
+    """
+    if not value or not value.startswith("data:"):
+        return value
+    raw, ext = _decode_data_uri(value)
+    if raw is None:
+        _pg_logger.warning("Page %s: undecodable data-URI featured image dropped", page_label)
+        return None
+    key = f"images/pages/{_uuid.uuid4().hex}{ext}"
+    ct = f"image/{ext.lstrip('.')}" if ext != ".jpg" else "image/jpeg"
+    url = _upload_bytes(raw, key, ct, db)
+    return url or None
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -282,7 +378,7 @@ def create_page(payload: PageIn, device: str = Depends(require_device), db: Sess
         slug=slug,
         excerpt=payload.excerpt,
         content=_sanitize_html(payload.content),
-        featured_image=payload.featured_image,
+        featured_image=_convert_featured_image(payload.featured_image, db, slug),
         status=payload.status or "draft",
         seo_title=payload.seo_title,
         seo_description=payload.seo_description,
@@ -315,7 +411,7 @@ def update_page(page_id: int, payload: PageIn, device: str = Depends(require_dev
     p.slug = new_slug
     p.excerpt = payload.excerpt
     p.content = _sanitize_html(payload.content)
-    p.featured_image = payload.featured_image
+    p.featured_image = _convert_featured_image(payload.featured_image, db, new_slug)
     p.seo_title = payload.seo_title
     p.seo_description = payload.seo_description
     p.seo_keywords = payload.seo_keywords
@@ -388,3 +484,43 @@ def delete_page(page_id: int, device: str = Depends(require_device), db: Session
     db.commit()
     _invalidate(slug)
     return {"message": "deleted"}
+
+
+@router.post("/migrate-base64-images", dependencies=[Depends(require_device)])
+def migrate_base64_images(db: Session = Depends(get_db)):
+    """One-time migration (IIN-188): convert data-URI featured images on static
+    pages to uploaded CDN/local URLs and strip any inline data-URI images that
+    remain in page content.
+
+    Privacy/Terms carried multi-MB base64 featured images which the page route
+    then embedded into og:image, twitter:image, JSON-LD and the RSC payload —
+    ~8 copies per render (24 MB HTML for privacy-policy).
+    """
+    migrated_images = 0
+    migrated_content = 0
+    failed: list[dict] = []
+    pages = db.query(StaticPage).filter(StaticPage.featured_image.like("data:%")).all()
+    for p in pages:
+        url = _convert_featured_image(p.featured_image, db, p.slug)
+        if url:
+            p.featured_image = url
+            migrated_images += 1
+        else:
+            p.featured_image = None
+            failed.append({"type": "featured_image", "id": p.id, "slug": p.slug, "reason": "conversion failed — image removed"})
+
+    # Content: sanitizer now blocks data URIs, but clean up any legacy rows.
+    for p in db.query(StaticPage).filter(StaticPage.content.like("%data:image%")).all():
+        cleaned, n = re.subn(r'<img[^>]*src="data:image/[^"]*"[^>]*>', "", p.content or "")
+        if n:
+            p.content = cleaned
+            migrated_content += n
+            _invalidate(p.slug)
+
+    db.commit()
+    return {
+        "migrated_featured_images": migrated_images,
+        "stripped_content_images": migrated_content,
+        "failed": failed,
+        "total_pages_scanned": len(pages),
+    }

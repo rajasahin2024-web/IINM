@@ -195,9 +195,9 @@ export default function PublicFooter({
             {darkLogoUrl || logoUrl ? (
               <img src={darkLogoUrl || logoUrl} alt={siteName} className="hp-footer-dark-logo" />
             ) : (
-              <div className="hp-footer-logo-fallback">
-                <span className="hp-footer-logo-name" style={{ color: '#64748b', fontSize: 14 }}>Logo Not Uploaded</span>
-              </div>
+              // No logo uploaded: show the brand name instead of admin jargon
+              // ("Logo Not Uploaded" was leaking into public HTML — IIN-188).
+              <span className="hp-footer-logo-name" style={{ color: '#0f172a', fontSize: 20, fontWeight: 800, letterSpacing: '-0.02em' }}>{siteName}</span>
             )}
           </div>
 

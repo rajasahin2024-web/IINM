@@ -69,7 +69,9 @@ def _sanitize_html(raw: Optional[str]) -> Optional[str]:
         raw,
         tags=_BLOG_ALLOWED_TAGS,
         attributes=_BLOG_ALLOWED_ATTRS,
-        url_schemes={"http", "https", "mailto", "tel", "data"},
+        # "data" excluded (IIN-188): inline base64 images bloat posts and pages;
+        # images must be uploaded via the editor's upload handler instead.
+        url_schemes={"http", "https", "mailto", "tel"},
         clean_content_tags={"script", "style", "iframe", "object", "embed", "form"},
         link_rel=None,
     )

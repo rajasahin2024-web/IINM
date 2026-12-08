@@ -147,7 +147,11 @@ export default function PageClient({ slug, initialData }: PageClientProps) {
 
   if (!page) return null;
 
-  const heroImage = page.featured_image || DEFAULT_HERO_IMAGE;
+  // Legacy data-URI featured images are blocked from rendering (IIN-188) —
+  // they can still exist in old rows and would inline megabytes of base64.
+  const heroImage = page.featured_image && !page.featured_image.startsWith("data:")
+    ? page.featured_image
+    : DEFAULT_HERO_IMAGE;
   const lastUpdated = page.updated_at || page.published_at;
   const eyebrowLabel = (slug || "page").replace(/-/g, " ").toUpperCase();
   const isCollapsed = canCollapse && !expanded;

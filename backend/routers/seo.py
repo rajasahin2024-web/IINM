@@ -28,6 +28,23 @@ from routers.settings import _call_openrouter_chat, _extract_json
 
 router = APIRouter(prefix="/api/seo", tags=["SEO / AEO"])
 
+# ── Smoke/test exclusion for public SEO surfaces (IIN-188) ──
+# llms.txt / llms-full.txt must never list smoke/test artifacts. Mirrors the
+# guard in routers/courses.py; SMOKE_PUBLISH_ALLOWED=1 (local test tooling)
+# keeps smoke courses visible so the smoke scripts can assert on them.
+_SMOKE_TOKEN_RE = re.compile(r"(?:^|[-_ ])(smoke|microsmoke|smoketest)(?:[-_ ]|$)", re.IGNORECASE)
+_SMOKE_PREFIX_RE = re.compile(r"^(smoke|microsmoke|smoketest|test)", re.IGNORECASE)
+_SMOKE_PUBLISH_ALLOWED = os.getenv("SMOKE_PUBLISH_ALLOWED", "0") == "1"
+
+
+def _is_smoke_or_test_course(c) -> bool:
+    if _SMOKE_PUBLISH_ALLOWED:
+        return False
+    t = (c.title or "").strip()
+    s = (c.slug or "").strip()
+    return bool(_SMOKE_TOKEN_RE.search(t) or _SMOKE_TOKEN_RE.search(s)
+                or _SMOKE_PREFIX_RE.match(t) or _SMOKE_PREFIX_RE.match(s))
+
 # ═══════════════════════════════════════════════════════════════
 #  PYDANTIC SCHEMAS
 # ═══════════════════════════════════════════════════════════════
@@ -569,7 +586,8 @@ def _auto_generate_llms_txt(db: Session) -> str:
     lines.append(f"> {desc}")
     lines.append("")
     lines.append("## Courses")
-    courses = db.query(Course).filter(Course.status == "PUBLISHED").order_by(Course.id.asc()).all()
+    courses = [c for c in db.query(Course).filter(Course.status == "PUBLISHED").order_by(Course.id.asc()).all()
+               if not _is_smoke_or_test_course(c)]
     for c in courses[:50]:
         title = c.title or "Untitled"
         slug = c.slug or ""
@@ -619,7 +637,8 @@ def _auto_generate_llms_full(db: Session) -> str:
     # Courses
     parts.append("## Courses")
     parts.append("")
-    courses = db.query(Course).filter(Course.status == "PUBLISHED").order_by(Course.id.asc()).all()
+    courses = [c for c in db.query(Course).filter(Course.status == "PUBLISHED").order_by(Course.id.asc()).all()
+               if not _is_smoke_or_test_course(c)]
     for c in courses:
         parts.append(f"### {c.title}")
         if c.slug:

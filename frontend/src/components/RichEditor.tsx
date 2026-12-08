@@ -43,6 +43,33 @@ export default function RichEditor({
     return data.url;
   }, []);
 
+  // Paste sanitizer (IIN-188): pasted HTML that carries inline base64
+  // <img src="data:…"> is rewritten to blob URLs so TinyMCE's
+  // automatic_uploads pipeline converts them into real uploaded files.
+  // Anything that cannot be converted is stripped — data URIs must never
+  // reach the CMS content (they made Privacy/Terms multi-megabyte).
+  const pastePreprocess = useCallback((_: any, args: any) => {
+    const html: string = args.content || "";
+    if (!html.includes("data:image")) return;
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    doc.querySelectorAll("img").forEach((img) => {
+      const src = img.getAttribute("src") || "";
+      if (!src.startsWith("data:image/")) return;
+      try {
+        const [meta, b64] = src.split(",");
+        const mime = meta.slice(meta.indexOf(":") + 1, meta.indexOf(";")) || "image/png";
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const ext = (mime.split("/")[1] || "png").replace("jpeg", "jpg").replace("svg+xml", "svg");
+        img.setAttribute("src", URL.createObjectURL(new Blob([bytes], { type: mime })));
+      } catch {
+        img.remove();
+      }
+    });
+    args.content = doc.body.innerHTML;
+  }, []);
+
   return (
     <Editor
       tinymceScriptSrc="/tinymce/tinymce.min.js"
@@ -75,6 +102,8 @@ export default function RichEditor({
           "Paragraph=p; Heading 1=h1; Heading 2=h2; Heading 3=h3; Heading 4=h4; Preformatted=pre; Blockquote=blockquote",
         images_upload_handler: imageUploadHandler,
         automatic_uploads: true,
+        paste_data_images: true,
+        paste_preprocess: pastePreprocess,
         file_picker_types: "image",
         link_default_target: "_blank",
         link_assume_external_targets: true,

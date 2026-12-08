@@ -21,6 +21,44 @@ router = APIRouter(prefix="/api", tags=["courses"])
 
 logger = logging.getLogger(__name__)
 
+# ─── Smoke/test publish guard (IIN-188) ─────────────────────────
+# Smoke/test artifacts must never reach the public catalog, sitemap or
+# llms.txt. Publishing a course whose title/slug matches the smoke/test
+# patterns is rejected unless the backend explicitly allows it
+# (SMOKE_PUBLISH_ALLOWED=1, used by local smoke-test tooling).
+SMOKE_PUBLISH_ALLOWED = os.getenv("SMOKE_PUBLISH_ALLOWED", "0") == "1"
+# Delimited tokens anywhere in the string: "smoke-ebook-…", "live-smoke-run"
+_SMOKE_TOKEN_RE = re.compile(r"(?:^|[-_ ])(smoke|microsmoke|smoketest)(?:[-_ ]|$)", re.IGNORECASE)
+# Compound prefixes without separator: "smokelive-…", "smokeev-…", "testprep…"
+_SMOKE_PREFIX_RE = re.compile(r"^(smoke|microsmoke|smoketest|test)", re.IGNORECASE)
+
+
+def _smoke_test_reason(title: Optional[str], slug: Optional[str]) -> Optional[str]:
+    """Return a reason string when title/slug looks like a smoke/test artifact."""
+    t = (title or "").strip()
+    s = (slug or "").strip()
+    if _SMOKE_TOKEN_RE.search(t) or _SMOKE_TOKEN_RE.search(s):
+        return "contains a smoke/microsmoke token"
+    if _SMOKE_PREFIX_RE.match(t) or _SMOKE_PREFIX_RE.match(s):
+        return "starts with a smoke/test prefix"
+    return None
+
+
+def _guard_smoke_publish(title: Optional[str], slug: Optional[str], new_status: Optional[str]):
+    """Reject publishing smoke/test-pattern courses to production."""
+    if new_status != "PUBLISHED" or SMOKE_PUBLISH_ALLOWED:
+        return
+    reason = _smoke_test_reason(title, slug)
+    if reason:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Smoke/test course cannot be published ({reason}). "
+                "Rename the course or keep it DRAFT/ARCHIVED. "
+                "Local test tooling can set SMOKE_PUBLISH_ALLOWED=1."
+            ),
+        )
+
 # ─── PYDANTIC SCHEMAS ──────────────────────────────────────────
 
 class CategoryBase(BaseModel):
@@ -506,7 +544,12 @@ def get_public_instructors(db: Session = Depends(get_db)):
 # 4. Courses — PUBLIC endpoint (no auth required, for homepage catalog)
 @router.get("/public/courses")
 def get_public_courses(search: Optional[str] = None, course_type: Optional[str] = None, db: Session = Depends(get_db)):
-    """Returns all PUBLISHED courses publicly without auth."""
+    """Returns all PUBLISHED courses publicly without auth.
+
+    Smoke/test artifacts are excluded (IIN-188): they must never reach the
+    public catalog, sitemap or llms output even if a legacy row is still
+    PUBLISHED in the database.
+    """
     query = db.query(models.Course).options(joinedload(models.Course.instructors)).filter(models.Course.status == "PUBLISHED")
     if search:
         query = query.filter(models.Course.title.ilike(f"%{search}%"))
@@ -515,6 +558,8 @@ def get_public_courses(search: Optional[str] = None, course_type: Optional[str] 
     courses = query.order_by(models.Course.is_featured.desc(), models.Course.id.desc()).all()
     result = []
     for c in courses:
+        if not SMOKE_PUBLISH_ALLOWED and _smoke_test_reason(c.title, c.slug):
+            continue
         result.append({
             "id": c.id,
             "slug": c.slug,
@@ -1342,6 +1387,7 @@ VALID_COURSE_TYPES = {"live_batch", "ebook", "ebook_video", "micro"}
 def create_course(course: CourseCreate, device: str = Depends(require_device), db: Session = Depends(get_db)):
     if course.course_type and course.course_type not in VALID_COURSE_TYPES:
         raise HTTPException(status_code=400, detail=f"Invalid course_type. Allowed: {', '.join(sorted(VALID_COURSE_TYPES))}")
+    _guard_smoke_publish(course.title, None, course.status)
     db_course = models.Course(
         title=course.title,
         description=course.description,
@@ -1404,11 +1450,9 @@ def update_course(course_id: int, course: CourseUpdate, device: str = Depends(re
         raise HTTPException(status_code=404, detail="Course not found")
     if course.course_type is not None and course.course_type not in VALID_COURSE_TYPES:
         raise HTTPException(status_code=400, detail=f"Invalid course_type. Allowed: {', '.join(sorted(VALID_COURSE_TYPES))}")
-    for key, val in course.dict(exclude_unset=True).items():
-        if key not in ["subject_ids", "chapter_ids"]:
-            setattr(db_c, key, val)
-    
-    # Auto-update slug if title was updated
+    new_status = course.status if course.status is not None else db_c.status
+    new_title = course.title if course.title is not None else db_c.title
+    new_slug = db_c.slug
     if course.title is not None:
         base_slug = re.sub(r'[^a-z0-9]+', '-', course.title.lower()).strip('-')
         slug = base_slug
@@ -1416,7 +1460,15 @@ def update_course(course_id: int, course: CourseUpdate, device: str = Depends(re
         while db.query(models.Course).filter(models.Course.slug == slug, models.Course.id != course_id).first():
             slug = f"{base_slug}-{counter}"
             counter += 1
-        db_c.slug = slug
+        new_slug = slug
+    _guard_smoke_publish(new_title, new_slug, new_status)
+    for key, val in course.dict(exclude_unset=True).items():
+        if key not in ["subject_ids", "chapter_ids"]:
+            setattr(db_c, key, val)
+
+    # Auto-update slug if title was updated
+    if course.title is not None:
+        db_c.slug = new_slug
     if course.subject_ids is not None:
         subs = db.query(models.Subject).filter(models.Subject.id.in_(course.subject_ids)).all()
         db_c.subjects = subs

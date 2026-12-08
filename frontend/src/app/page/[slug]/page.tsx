@@ -29,6 +29,12 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const seoTitle = page?.seo_title || page?.title;
   const seoDesc = page?.seo_description || page?.excerpt || "Read more from IINM.";
 
+  // Data-URI featured images (legacy CMS rows) must never become og:image —
+  // they bloat the HTML payload and are invalid social previews (IIN-188).
+  const ogImage = page?.featured_image && !page.featured_image.startsWith("data:")
+    ? [{ url: page.featured_image }]
+    : undefined;
+
   return {
     title: seoTitle ? `${seoTitle} | ${siteName}` : siteName,
     description: seoDesc,
@@ -41,7 +47,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
       description: seoDesc,
       type: "article",
       publishedTime: page?.published_at || undefined,
-      images: page?.featured_image ? [{ url: page.featured_image }] : undefined,
+      images: ogImage,
     },
     twitter: {
       card: "summary_large_image",
@@ -68,7 +74,7 @@ export default async function StaticPageRoute({ params }: { params: Promise<{ sl
     url: `${baseUrl}/page/${slug}`,
     mainEntityOfPage: { "@type": "WebPage", "@id": `${baseUrl}/page/${slug}` },
   };
-  if (page?.featured_image) {
+  if (page?.featured_image && !page.featured_image.startsWith("data:")) {
     pageSchema.image = page.featured_image;
   }
   if (page?.published_at) {
