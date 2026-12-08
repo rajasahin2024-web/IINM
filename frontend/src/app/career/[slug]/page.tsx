@@ -6,6 +6,7 @@ import JsonLd from "@/components/JsonLd";
 import JobDetailClient from "./JobDetailClient";
 import { serverFetch, isDbDown } from "@/lib/serverFetch";
 import { absoluteUrl, buildBreadcrumbSchema, employmentType } from "@/lib/schema";
+import { brandFromSiteName } from "@/lib/seo";
 
 const REVALIDATE = 120; // 2 minutes
 
@@ -32,7 +33,8 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     ? (site as any).canonical_base_url.replace(/\/$/, "")
     : "https://iinmedu.com";
 
-  const title = `${jobData.title} | Careers at ${siteName}`;
+  const brand = brandFromSiteName(siteName);
+  const title = `${jobData.title} | Careers at ${brand}`;
   const description =
     jobData.summary ||
     (jobData.description ? jobData.description.slice(0, 160) : `Apply for ${jobData.title} at ${siteName}.`);
@@ -40,7 +42,9 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const pageUrl = `${baseUrl}/career/${slug}`;
 
   return {
-    title,
+    // The phrase "Careers at IINM" already contains the brand, so compose it
+    // as an absolute title and prevent the root template appending it again.
+    title: { absolute: title },
     description,
     alternates: { canonical: pageUrl },
     openGraph: {

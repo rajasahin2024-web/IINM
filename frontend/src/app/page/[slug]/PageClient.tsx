@@ -4,6 +4,7 @@ import Link from "next/link";
 import PublicNavbar from "@/components/PublicNavbar";
 import PublicFooter from "@/components/PublicFooter";
 import { API_BASE_URL as API } from "@/lib/config";
+import { demoteRichTextH1 } from "@/lib/htmlHeadings";
 
 interface PageClientProps {
   slug: string;
@@ -102,7 +103,7 @@ export default function PageClient({ slug, initialData }: PageClientProps) {
     }
   }, [page, loading]);
 
-  const rawContent = page?.content || "";
+  const rawContent = demoteRichTextH1(page?.content);
 
   const handleShare = async () => {
     const url = typeof window !== "undefined" ? window.location.href : "";

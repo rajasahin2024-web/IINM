@@ -852,10 +852,10 @@ export default function AboutIinmClient({ initialData }: { initialData: AboutIni
 
             {/* Heading */}
             <Reveal delay={80}>
-              <h1 style={{ fontSize: "clamp(34px, 5vw, 52px)", fontWeight: 900, letterSpacing: "-1.5px", lineHeight: 1.15, color: "#0a1628", margin: 0 }}>
+              <h2 style={{ fontSize: "clamp(34px, 5vw, 52px)", fontWeight: 900, letterSpacing: "-1.5px", lineHeight: 1.15, color: "#0a1628", margin: 0 }}>
                 Connecting the Dots of<br />
                 <span className="about-gradient-text">Artificial Intelligence</span>
-              </h1>
+              </h2>
             </Reveal>
 
             {/* Description */}

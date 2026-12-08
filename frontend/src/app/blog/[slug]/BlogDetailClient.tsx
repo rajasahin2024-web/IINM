@@ -6,6 +6,7 @@ import PublicNavbar from "@/components/PublicNavbar";
 import PublicFooter from "@/components/PublicFooter";
 import Turnstile from "@/components/Turnstile";
 import { API_BASE_URL as API } from "@/lib/config";
+import { demoteRichTextH1 } from "@/lib/htmlHeadings";
 
 interface C { id:number; name:string; content:string; parent_id:number|null; created_at:string; replies:C[]; }
 
@@ -65,7 +66,7 @@ export default function BlogDetailClient({ slug, initialData, articleUrl }: Blog
   const react=async(type:string)=>{if(!data)return;const res=await fetch(`${API}/blogs/${data.post.id}/reactions`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({reaction_type:type})});if(res.ok){const d2=await res.json();setData((p:any)=>p?{...p,reactions:d2.breakdown}:null);}};
 
   const postContent=data?.post?.content;
-  const safeContent=useMemo(()=>DOMPurify.sanitize(postContent||"",{ALLOWED_TAGS:["p","br","hr","span","div","h1","h2","h3","h4","h5","h6","strong","b","em","i","u","s","sub","sup","small","ul","ol","li","blockquote","pre","code","a","img","table","thead","tbody","tr","th","td","figure","figcaption"],ALLOWED_ATTR:["href","title","target","rel","src","alt","width","height","loading","fetchpriority","style","class","colspan","rowspan"],ALLOW_DATA_ATTR:false}),[postContent]);
+  const safeContent=useMemo(()=>demoteRichTextH1(DOMPurify.sanitize(postContent||"",{ALLOWED_TAGS:["p","br","hr","span","div","h1","h2","h3","h4","h5","h6","strong","b","em","i","u","s","sub","sup","small","ul","ol","li","blockquote","pre","code","a","img","table","thead","tbody","tr","th","td","figure","figcaption"],ALLOWED_ATTR:["href","title","target","rel","src","alt","width","height","loading","fetchpriority","style","class","colspan","rowspan"],ALLOW_DATA_ATTR:false})),[postContent]);
 
   if(load)return<div style={{minHeight:"100vh",background:"#fff"}}><PublicNavbar/><div style={{maxWidth:1200,margin:"0 auto",padding:"120px 24px 60px"}}><Sk h={520} mb={32}/><Sk h={36} w="70%" mb={16} d="0.1s"/><Sk h={18} w="40%" mb={40} d="0.2s"/><Sk h={14} w="100%" mb={10} d="0.3s"/><Sk h={14} w="96%" mb={10} d="0.35s"/><Sk h={14} w="92%" mb={10} d="0.4s"/></div></div>;
   if(!data)return null;

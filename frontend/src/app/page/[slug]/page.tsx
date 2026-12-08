@@ -4,6 +4,7 @@ import PageClient from "./PageClient";
 import { API_BASE_URL as API } from "@/lib/config";
 import { serverFetch } from "@/lib/serverFetch";
 import JsonLd from "@/components/JsonLd";
+import { brandFromSiteName, brandTitle } from "@/lib/seo";
 
 async function fetchPage(slug: string) {
   try {
@@ -35,8 +36,9 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
     ? [{ url: page.featured_image }]
     : undefined;
 
+  const brand = brandFromSiteName(siteName);
   return {
-    title: seoTitle ? `${seoTitle} | ${siteName}` : siteName,
+    title: brandTitle(seoTitle, brand),
     description: seoDesc,
     keywords: page?.seo_keywords || undefined,
     alternates: {
