@@ -109,7 +109,7 @@ class Subject(Base):
     __tablename__ = "subjects"
     id               = Column(Integer, primary_key=True, index=True)
     name             = Column(String(255), index=True)
-    subcategory_id   = Column(Integer, ForeignKey("subcategories.id"))
+    subcategory_id   = Column(Integer, ForeignKey("subcategories.id"), nullable=False)
     description      = Column(Text, nullable=True)
     thumbnail_url    = Column(Text, nullable=True)
     price            = Column(Float, default=0.0)

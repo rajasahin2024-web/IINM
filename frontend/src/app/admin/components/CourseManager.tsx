@@ -508,6 +508,7 @@ export default function CourseManager({ isInlineModal = false, onCloseInline, on
   const [subcategories, setSubcategories] = useState<SubCategory[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [filterSubjectId, setFilterSubjectId] = useState<string>("all");
 
@@ -826,9 +827,27 @@ export default function CourseManager({ isInlineModal = false, onCloseInline, on
   };
 
   const fetchAll = useCallback(async () => {
+    const applyResponse = async <T,>(
+      result: PromiseSettledResult<Response>,
+      label: string,
+      apply: (data: T) => void,
+      failures: string[],
+    ) => {
+      if (result.status === "rejected" || !result.value.ok) {
+        failures.push(label);
+        return;
+      }
+      try {
+        apply(await result.value.json());
+      } catch {
+        failures.push(label);
+      }
+    };
+
     try {
       setLoading(true);
-      const [catRes, scRes, subRes, courseRes, instRes, examRes] = await Promise.all([
+      setLoadError(null);
+      const [catRes, scRes, subRes, courseRes, instRes, examRes] = await Promise.allSettled([
         apiFetch(`${API}/categories`),
         apiFetch(`${API}/subcategories`),
         apiFetch(`${API}/subjects`),
@@ -840,14 +859,25 @@ export default function CourseManager({ isInlineModal = false, onCloseInline, on
         apiFetch(`${API}/instructors`),
         apiFetch(`${API}/exams`),
       ]);
-      if (catRes.ok) setCategories(await catRes.json());
-      if (scRes.ok) setSubcategories(await scRes.json());
-      if (subRes.ok) setSubjects(await subRes.json());
-      if (courseRes.ok) setCourses(await courseRes.json());
-      if (instRes && instRes.ok) setAllInstructors(await instRes.json());
-      if (examRes && examRes.ok) setAllExams(await examRes.json());
+      const failures: string[] = [];
+      await Promise.all([
+        applyResponse<Category[]>(catRes, "categories", setCategories, failures),
+        applyResponse<SubCategory[]>(scRes, "subcategories", setSubcategories, failures),
+        applyResponse<Subject[]>(subRes, "subjects", setSubjects, failures),
+        applyResponse<Course[]>(courseRes, "courses", setCourses, failures),
+        applyResponse<Instructor[]>(instRes, "instructors", setAllInstructors, failures),
+        applyResponse<{ id: number; title: string; status?: string }[]>(examRes, "exams", setAllExams, failures),
+      ]);
+      if (failures.length > 0) {
+        setLoadError(
+          failures.includes("courses")
+            ? "Failed to load catalog courses. Refresh to retry."
+            : `Failed to load catalog lookup data (${failures.join(", ")}). Courses that loaded successfully are still shown; refresh to retry.`
+        );
+      }
     } catch (e) {
       console.error(e);
+      setLoadError("Failed to load catalog. Refresh to retry.");
     } finally {
       setLoading(false);
     }
@@ -1808,6 +1838,13 @@ export default function CourseManager({ isInlineModal = false, onCloseInline, on
         </div>
       </div>
 
+      {loadError && (
+        <div role="alert" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16, background: "#fef2f2", border: "1px solid #fecaca", color: "#991b1b", borderRadius: 12, padding: "12px 16px", marginBottom: 16, fontSize: 14, fontWeight: 600 }}>
+          <span>{loadError}</span>
+          <button type="button" onClick={fetchAll} style={{ border: "1px solid #fca5a5", background: "#fff", color: "#b91c1c", borderRadius: 8, padding: "7px 12px", fontSize: 12, fontWeight: 800, cursor: "pointer", whiteSpace: "nowrap" }}>Retry</button>
+        </div>
+      )}
+
       {/* ── Table ────────────────────────────────────── */}
       <div style={{ background: "#fff", borderRadius: 16, boxShadow: "0 2px 12px rgba(0,0,0,0.04)", border: "1px solid #e2e8f0", overflow: "hidden" }}>
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
@@ -1827,8 +1864,17 @@ export default function CourseManager({ isInlineModal = false, onCloseInline, on
             ) : visibleCourses.length === 0 ? (
               <tr>
                 <td colSpan={6} style={emptyCellStyle}>
-                  <div style={{ fontSize: 32, marginBottom: 12 }}>📦</div>
-                  <p style={{ margin: 0, fontSize: 14, fontWeight: 600, color: "#64748b" }}>No courses found.</p>
+                  {loadError ? (
+                    <>
+                      <div style={{ fontSize: 32, marginBottom: 12 }}>⚠️</div>
+                      <p style={{ margin: 0, fontSize: 14, fontWeight: 600, color: "#991b1b" }}>Failed to load catalog.</p>
+                    </>
+                  ) : (
+                    <>
+                      <div style={{ fontSize: 32, marginBottom: 12 }}>📦</div>
+                      <p style={{ margin: 0, fontSize: 14, fontWeight: 600, color: "#64748b" }}>No courses found.</p>
+                    </>
+                  )}
                 </td>
               </tr>
             ) : (
