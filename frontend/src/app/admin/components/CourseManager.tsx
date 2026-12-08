@@ -370,7 +370,7 @@ function FloatingField({ label, type = "text", value, onChange, placeholder, isT
     transform: floatActive ? "none" : (isTextArea ? "none" : "translateY(-50%)"),
     fontSize: floatActive ? "11px" : "13.5px", 
     fontWeight: floatActive ? 700 : 500,
-    color: focused ? "#0ea5e9" : floatActive ? "#64748b" : "#94a3b8",
+    color: focused ? "#e63946" : floatActive ? "#64748b" : "#94a3b8",
     background: floatActive ? "#fff" : "transparent", 
     padding: floatActive ? "0 4px" : "0 4px", 
     transition: "all 0.2s cubic-bezier(.4,0,.2,1)",
@@ -378,14 +378,14 @@ function FloatingField({ label, type = "text", value, onChange, placeholder, isT
   };
 
   const fieldStyle: React.CSSProperties = {
-    width: "100%", padding: "14px 16px", borderRadius: "8px",
-    border: `1.5px solid ${focused ? "#0ea5e9" : "#e2e8f0"}`,
-    outline: "none", fontSize: "14px", color: "#0f172a", background: "#fff",
-    transition: "border-color 0.2s, box-shadow 0.2s", boxSizing: "border-box",
+    width: "100%", padding: "15px 16px", borderRadius: "12px",
+    border: `1.5px solid ${focused ? "#e63946" : "#dbe3ec"}`,
+    outline: "none", fontSize: "14px", color: "#0f172a", background: focused ? "#fff" : "#fbfcfe",
+    transition: "border-color 0.2s, box-shadow 0.2s, background-color 0.2s", boxSizing: "border-box",
     resize: isTextArea ? "vertical" : "none", fontFamily: "inherit",
     appearance: isSelect ? "none" : undefined,
     minHeight: isTextArea ? "100px" : "auto",
-    boxShadow: focused ? "0 0 0 3px rgba(14, 165, 233, 0.15)" : "none"
+    boxShadow: focused ? "0 0 0 4px rgba(230, 57, 70, 0.11), 0 1px 2px rgba(15,23,42,0.04)" : "0 1px 2px rgba(15,23,42,0.03)"
   };
 
   const commonProps = {
@@ -442,30 +442,32 @@ function ProfessionalDatePicker({ label, value, min, onChange }: { label: string
   );
 }
 
-function SectionPanel({ title, icon, accent = "#0ea5e9", children, marginBottom = 20 }: {
+function SectionPanel({ title, icon, accent = "#e63946", children, marginBottom = 20 }: {
   title: string; icon?: string; accent?: string; children: React.ReactNode; marginBottom?: number;
 }) {
   return (
     <div style={{
       marginBottom,
-      border: "1px solid #e2e8f0",
-      borderRadius: 8,
+      border: "1px solid #e6ebf2",
+      borderRadius: 16,
       overflow: "hidden",
       background: "#fff",
+      boxShadow: "0 10px 30px rgba(15,23,42,0.045)",
     }}>
       <div style={{
         display: "flex",
         alignItems: "center",
-        gap: 8,
-        padding: "10px 16px",
-        background: "#f8fafc",
-        borderBottom: "1px solid #e2e8f0",
-        borderLeft: `3px solid ${accent}`,
+        gap: 10,
+        padding: "12px 18px",
+        background: "linear-gradient(180deg,#fbfcfe,#f8fafc)",
+        borderBottom: "1px solid #edf1f5",
       }}>
-        {icon && <span style={{ fontSize: 14 }}>{icon}</span>}
-        <span style={{ fontSize: 13, fontWeight: 800, color: "#334155", letterSpacing: "0.2px" }}>{title}</span>
+        {icon && <span style={{ width: 30, height: 30, borderRadius: 10, background: `${accent}14`, color: accent, display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 15 }}>{icon}</span>}
+        <span style={{ fontSize: 12, fontWeight: 900, color: "#0f172a", letterSpacing: "0.55px", textTransform: "uppercase" }}>{title}</span>
+        <span style={{ flex: 1 }} />
+        <span style={{ width: 34, height: 4, borderRadius: 999, background: `linear-gradient(90deg,${accent},${accent}55)` }} />
       </div>
-      <div style={{ padding: "20px 20px 4px" }}>
+      <div style={{ padding: "22px 22px 6px" }}>
         {children}
       </div>
     </div>
@@ -482,22 +484,25 @@ function FieldRow({ children, gap = 16 }: { children: React.ReactNode; gap?: num
 
 function wizardTabStyle(active: boolean): React.CSSProperties {
   return {
-    padding: "10px 18px", display: "flex", alignItems: "center", gap: 8,
-    background: "none", border: "none",
-    borderBottom: active ? "2px solid #0ea5e9" : "2px solid transparent",
-    fontSize: 13, fontWeight: active ? 800 : 600,
-    color: active ? "#0f172a" : "#64748b",
-    cursor: "pointer", transition: "all 0.15s",
+    padding: "10px 14px", display: "flex", alignItems: "center", gap: 10,
+    background: active ? "#0a1628" : "transparent", border: active ? "1px solid #0a1628" : "1px solid transparent",
+    borderRadius: 14,
+    fontSize: 13, fontWeight: active ? 850 : 700,
+    color: active ? "#fff" : "#64748b",
+    cursor: "pointer", transition: "background-color 0.18s, color 0.18s, border-color 0.18s, box-shadow 0.18s",
     position: "relative",
-    marginBottom: -1,
+    flex: 1,
+    minWidth: 0,
+    boxShadow: active ? "0 10px 24px rgba(10,22,40,0.18)" : "none",
   };
 }
 function wizardBadgeStyle(active: boolean): React.CSSProperties {
   return {
-    width: 20, height: 20, borderRadius: 10, display: "flex", alignItems: "center", justifyContent: "center",
-    background: active ? "#0ea5e9" : "#e2e8f0", color: active ? "#fff" : "#94a3b8", fontSize: 11, fontWeight: 800,
-    boxShadow: active ? "0 1px 4px rgba(14,165,233,0.3)" : "none",
-    transition: "all 0.15s",
+    width: 24, height: 24, borderRadius: 999, display: "flex", alignItems: "center", justifyContent: "center",
+    background: active ? "#e63946" : "#e8edf3", color: active ? "#fff" : "#7c8aa0", fontSize: 11, fontWeight: 900,
+    boxShadow: active ? "0 4px 12px rgba(230,57,70,0.34)" : "none",
+    transition: "all 0.18s",
+    flexShrink: 0,
   };
 }
 
@@ -508,12 +513,16 @@ export default function CourseManager({ isInlineModal = false, onCloseInline, on
   const [subcategories, setSubcategories] = useState<SubCategory[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [filterSubjectId, setFilterSubjectId] = useState<string>("all");
 
   const [deleteTarget, setDeleteTarget] = useState<{ id: number; title: string } | null>(null);
   const [viewTarget, setViewTarget] = useState<Course | null>(null);
   const [duplicatingId, setDuplicatingId] = useState<number | null>(null);
+  const [selectedCourseIds, setSelectedCourseIds] = useState<Set<number>>(new Set());
+  const [bulkDeleteTarget, setBulkDeleteTarget] = useState<number[] | null>(null);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
 
   // ── Modal State ─────────────────────────────────────
   const [modalOpen, setModalOpen] = useState(false);
@@ -826,9 +835,27 @@ export default function CourseManager({ isInlineModal = false, onCloseInline, on
   };
 
   const fetchAll = useCallback(async () => {
+    const applyResponse = async <T,>(
+      result: PromiseSettledResult<Response>,
+      label: string,
+      apply: (data: T) => void,
+      failures: string[],
+    ) => {
+      if (result.status === "rejected" || !result.value.ok) {
+        failures.push(label);
+        return;
+      }
+      try {
+        apply(await result.value.json());
+      } catch {
+        failures.push(label);
+      }
+    };
+
     try {
       setLoading(true);
-      const [catRes, scRes, subRes, courseRes, instRes, examRes] = await Promise.all([
+      setLoadError(null);
+      const [catRes, scRes, subRes, courseRes, instRes, examRes] = await Promise.allSettled([
         apiFetch(`${API}/categories`),
         apiFetch(`${API}/subcategories`),
         apiFetch(`${API}/subjects`),
@@ -840,14 +867,25 @@ export default function CourseManager({ isInlineModal = false, onCloseInline, on
         apiFetch(`${API}/instructors`),
         apiFetch(`${API}/exams`),
       ]);
-      if (catRes.ok) setCategories(await catRes.json());
-      if (scRes.ok) setSubcategories(await scRes.json());
-      if (subRes.ok) setSubjects(await subRes.json());
-      if (courseRes.ok) setCourses(await courseRes.json());
-      if (instRes && instRes.ok) setAllInstructors(await instRes.json());
-      if (examRes && examRes.ok) setAllExams(await examRes.json());
+      const failures: string[] = [];
+      await Promise.all([
+        applyResponse<Category[]>(catRes, "categories", setCategories, failures),
+        applyResponse<SubCategory[]>(scRes, "subcategories", setSubcategories, failures),
+        applyResponse<Subject[]>(subRes, "subjects", setSubjects, failures),
+        applyResponse<Course[]>(courseRes, "courses", setCourses, failures),
+        applyResponse<Instructor[]>(instRes, "instructors", setAllInstructors, failures),
+        applyResponse<{ id: number; title: string; status?: string }[]>(examRes, "exams", setAllExams, failures),
+      ]);
+      if (failures.length > 0) {
+        setLoadError(
+          failures.includes("courses")
+            ? "Failed to load catalog courses. Refresh to retry."
+            : `Failed to load catalog lookup data (${failures.join(", ")}). Courses that loaded successfully are still shown; refresh to retry.`
+        );
+      }
     } catch (e) {
       console.error(e);
+      setLoadError("Failed to load catalog. Refresh to retry.");
     } finally {
       setLoading(false);
     }
@@ -1196,9 +1234,15 @@ export default function CourseManager({ isInlineModal = false, onCloseInline, on
       const res = await apiFetch(`${API}/courses/${deleteTarget.id}`, { method: "DELETE" });
       if (res.ok) {
         showToast("Course deleted!");
+        setSelectedCourseIds(prev => {
+          const next = new Set(prev);
+          next.delete(deleteTarget.id);
+          return next;
+        });
         fetchAll();
       } else {
-        showToast("Failed to delete course", "error");
+        const data = await res.json().catch(() => null);
+        showToast(data?.detail || "Failed to delete course", "error");
       }
     } catch {
       showToast("Network error", "error");
@@ -1725,6 +1769,78 @@ export default function CourseManager({ isInlineModal = false, onCloseInline, on
   });
 
   const visibleCourses = courses.filter(c => filterCourseType === "all" || (c.course_type || "live_batch") === filterCourseType);
+  const allVisibleSelected = visibleCourses.length > 0 && visibleCourses.every(c => selectedCourseIds.has(c.id));
+  const wizardSteps = [
+    { id: 0, label: "Course Type", desc: "Choose delivery", icon: "✨" },
+    { id: 1, label: "Basic Info", desc: "Content & SEO", icon: "📝" },
+    { id: 2, label: "Media & Pricing", desc: "Offer setup", icon: "💎" },
+    { id: 3, label: "Curriculum", desc: "Map learning", icon: "🧩" },
+    ...(formCourseType !== "ebook" && formCourseType !== "micro" ? [{ id: 4, label: "Teachers", desc: "Assign faculty", icon: "👩‍🏫" }] : []),
+  ];
+  const currentWizardIndex = Math.max(0, wizardSteps.findIndex(s => s.id === wizardStep));
+  const completionChecks = [
+    Boolean(formCourseType),
+    Boolean(formTitle.trim()),
+    formIsFree || formPrice !== "" || formPriceUsd !== "",
+    formSubjectIds.length > 0,
+    formCourseType === "ebook" || formCourseType === "micro" || formInstructorIds.length > 0,
+  ];
+  const completionPercent = Math.round((completionChecks.filter(Boolean).length / completionChecks.length) * 100);
+  const selectedCourseType = COURSE_TYPES.find(t => t.value === formCourseType);
+
+  const toggleCourseSelection = (courseId: number) => {
+    setSelectedCourseIds(prev => {
+      const next = new Set(prev);
+      if (next.has(courseId)) next.delete(courseId);
+      else next.add(courseId);
+      return next;
+    });
+  };
+
+  const toggleSelectAllVisible = () => {
+    setSelectedCourseIds(prev => {
+      const next = new Set(prev);
+      if (allVisibleSelected) visibleCourses.forEach(c => next.delete(c.id));
+      else visibleCourses.forEach(c => next.add(c.id));
+      return next;
+    });
+  };
+
+  const confirmBulkDelete = async () => {
+    if (!bulkDeleteTarget || bulkDeleteTarget.length === 0) return;
+    setBulkDeleting(true);
+    try {
+      const res = await apiFetch(`${API}/courses/bulk-delete`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ course_ids: bulkDeleteTarget }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok) {
+        const deletedIds: number[] = data?.deleted_ids || bulkDeleteTarget;
+        const missingIds: number[] = data?.missing_ids || [];
+        setSelectedCourseIds(prev => {
+          const next = new Set(prev);
+          deletedIds.forEach(id => next.delete(id));
+          return next;
+        });
+        showToast(
+          missingIds.length > 0
+            ? `${deletedIds.length} course${deletedIds.length !== 1 ? "s" : ""} deleted; ${missingIds.length} already missing`
+            : `${deletedIds.length} course${deletedIds.length !== 1 ? "s" : ""} deleted`,
+          missingIds.length > 0 ? "warning" : "success"
+        );
+        setBulkDeleteTarget(null);
+        fetchAll();
+      } else {
+        showToast(data?.detail || "Failed to delete selected courses", "error");
+      }
+    } catch {
+      showToast("Network error", "error");
+    } finally {
+      setBulkDeleting(false);
+    }
+  };
 
   return (
     <div className={!isInlineModal ? "manager-content" : undefined}>
@@ -1808,11 +1924,27 @@ export default function CourseManager({ isInlineModal = false, onCloseInline, on
         </div>
       </div>
 
+      {loadError && (
+        <div role="alert" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16, background: "#fef2f2", border: "1px solid #fecaca", color: "#991b1b", borderRadius: 12, padding: "12px 16px", marginBottom: 16, fontSize: 14, fontWeight: 600 }}>
+          <span>{loadError}</span>
+          <button type="button" onClick={fetchAll} style={{ border: "1px solid #fca5a5", background: "#fff", color: "#b91c1c", borderRadius: 8, padding: "7px 12px", fontSize: 12, fontWeight: 800, cursor: "pointer", whiteSpace: "nowrap" }}>Retry</button>
+        </div>
+      )}
+
       {/* ── Table ────────────────────────────────────── */}
       <div style={{ background: "#fff", borderRadius: 16, boxShadow: "0 2px 12px rgba(0,0,0,0.04)", border: "1px solid #e2e8f0", overflow: "hidden" }}>
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
           <thead style={{ background: "#f8fafc", borderBottom: "2px solid #e2e8f0" }}>
             <tr>
+              <th style={{ ...thStyle, width: 44 }}>
+                <input
+                  type="checkbox"
+                  aria-label="Select all visible courses"
+                  checked={allVisibleSelected}
+                  onChange={toggleSelectAllVisible}
+                  style={{ width: 16, height: 16, accentColor: "#e63946", cursor: "pointer" }}
+                />
+              </th>
               <th style={thStyle}>#</th>
               <th style={thStyle}>Course Info</th>
               <th style={thStyle}>Instructors</th>
@@ -1823,17 +1955,35 @@ export default function CourseManager({ isInlineModal = false, onCloseInline, on
           </thead>
           <tbody>
             {loading ? (
-              <tr><td colSpan={6} style={emptyCellStyle}>Loading courses…</td></tr>
+              <tr><td colSpan={7} style={emptyCellStyle}>Loading courses…</td></tr>
             ) : visibleCourses.length === 0 ? (
               <tr>
-                <td colSpan={6} style={emptyCellStyle}>
-                  <div style={{ fontSize: 32, marginBottom: 12 }}>📦</div>
-                  <p style={{ margin: 0, fontSize: 14, fontWeight: 600, color: "#64748b" }}>No courses found.</p>
+                <td colSpan={7} style={emptyCellStyle}>
+                  {loadError ? (
+                    <>
+                      <div style={{ fontSize: 32, marginBottom: 12 }}>⚠️</div>
+                      <p style={{ margin: 0, fontSize: 14, fontWeight: 600, color: "#991b1b" }}>Failed to load catalog.</p>
+                    </>
+                  ) : (
+                    <>
+                      <div style={{ fontSize: 32, marginBottom: 12 }}>📦</div>
+                      <p style={{ margin: 0, fontSize: 14, fontWeight: 600, color: "#64748b" }}>No courses found.</p>
+                    </>
+                  )}
                 </td>
               </tr>
             ) : (
               visibleCourses.map((c, idx) => (
-                <tr key={c.id} style={{ borderBottom: "1px solid #f1f5f9" }} onMouseEnter={(e) => (e.currentTarget.style.background = "#fafafa")} onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}>
+                <tr key={c.id} style={{ borderBottom: "1px solid #f1f5f9", background: selectedCourseIds.has(c.id) ? "#fff7f7" : "transparent" }} onMouseEnter={(e) => (e.currentTarget.style.background = selectedCourseIds.has(c.id) ? "#fff1f2" : "#fafafa")} onMouseLeave={(e) => (e.currentTarget.style.background = selectedCourseIds.has(c.id) ? "#fff7f7" : "transparent")}>
+                  <td style={{ padding: "16px 12px 16px 20px", width: 44 }}>
+                    <input
+                      type="checkbox"
+                      aria-label={`Select ${c.title}`}
+                      checked={selectedCourseIds.has(c.id)}
+                      onChange={() => toggleCourseSelection(c.id)}
+                      style={{ width: 16, height: 16, accentColor: "#e63946", cursor: "pointer" }}
+                    />
+                  </td>
                   <td style={{ padding: "16px 20px", color: "#94a3b8", fontWeight: 600, width: 40 }}>{idx + 1}</td>
                   <td style={{ padding: "16px 20px" }}>
                     <div style={{ display: "flex", gap: 16, alignItems: "center" }}>
@@ -1966,8 +2116,31 @@ export default function CourseManager({ isInlineModal = false, onCloseInline, on
         </table>
       </div>
 
+      {selectedCourseIds.size > 0 && (
+        <div aria-live="polite" style={{ position: "fixed", left: "50%", bottom: 26, transform: "translateX(-50%)", zIndex: 4500, display: "flex", alignItems: "center", gap: 14, padding: "10px 12px 10px 18px", borderRadius: 999, background: "rgba(10,22,40,0.94)", color: "#fff", boxShadow: "0 18px 50px rgba(10,22,40,0.35)", backdropFilter: "blur(14px)", border: "1px solid rgba(255,255,255,0.12)", animation: "slideUp 0.2s ease-out" }}>
+          <span style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 800, whiteSpace: "nowrap" }}>
+            <span style={{ width: 24, height: 24, borderRadius: 12, background: "#e63946", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 12 }}>{selectedCourseIds.size}</span>
+            course{selectedCourseIds.size !== 1 ? "s" : ""} selected
+          </span>
+          <button type="button" onClick={() => setSelectedCourseIds(new Set())} style={{ border: "1px solid rgba(255,255,255,0.18)", background: "rgba(255,255,255,0.08)", color: "#e2e8f0", borderRadius: 999, padding: "8px 13px", fontSize: 12, fontWeight: 800, cursor: "pointer" }}>Clear</button>
+          <button type="button" onClick={() => setBulkDeleteTarget(Array.from(selectedCourseIds))} style={{ border: "none", background: "linear-gradient(135deg,#e63946,#ff6b6b)", color: "#fff", borderRadius: 999, padding: "9px 16px", fontSize: 12, fontWeight: 900, cursor: "pointer", display: "flex", alignItems: "center", gap: 7, boxShadow: "0 8px 22px rgba(230,57,70,0.32)" }}>
+            <Icon name="trash" size={13} /> Delete selected
+          </button>
+        </div>
+      )}
+
       {deleteTarget && (
-        <DeleteModal title={`Delete "${deleteTarget.title}"?`} description="This will permanently delete this course." onConfirm={confirmDelete} onCancel={() => setDeleteTarget(null)} />
+        <DeleteModal title={`Delete "${deleteTarget.title}"?`} description="This will permanently delete this course together with its course-specific batches, enrollments, purchases, entitlements, FAQs and curriculum mappings. Shared subjects, chapters and materials are preserved." onConfirm={confirmDelete} onCancel={() => setDeleteTarget(null)} />
+      )}
+
+      {bulkDeleteTarget && (
+        <DeleteModal
+          title={`Delete ${bulkDeleteTarget.length} selected course${bulkDeleteTarget.length !== 1 ? "s" : ""}?`}
+          description={`This permanent bulk action deletes the selected courses and their course-specific batches, enrollments, purchases, entitlements, FAQs and curriculum mappings. Shared subjects, chapters and materials are preserved.${bulkDeleting ? " Deletion is in progress…" : ""}`}
+          confirmText={`Delete ${bulkDeleteTarget.length} course${bulkDeleteTarget.length !== 1 ? "s" : ""}`}
+          onConfirm={confirmBulkDelete}
+          onCancel={() => { if (!bulkDeleting) setBulkDeleteTarget(null); }}
+        />
       )}
 
       {/* ══════════════════════════════════════════════
@@ -2093,14 +2266,14 @@ export default function CourseManager({ isInlineModal = false, onCloseInline, on
         <div style={{ position: "fixed", inset: 0, zIndex: 10001, background: "#fff", display: "flex", flexDirection: "column", animation: "fadeIn 0.2s ease" }}>
           <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", overflow: "hidden", boxShadow: "0 0 60px rgba(0,0,0,0.08)" }}>
             {/* Decorative top gradient strip */}
-            <div style={{ height: 4, background: "linear-gradient(90deg, #0ea5e9, #6366f1, #8b5cf6)", flexShrink: 0 }} />
+            <div style={{ height: 5, background: "linear-gradient(90deg,#0a1628 0%,#e63946 52%,#ff8fa3 100%)", flexShrink: 0 }} />
             
             {/* Modal Header — compact Windows-style title bar */}
             <div style={{ padding: "12px 24px", display: "flex", justifyContent: "space-between", alignItems: "center", background: "#fff", borderBottom: "1px solid #e2e8f0" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
                 <div style={{
                   width: 36, height: 36, borderRadius: 8,
-                  background: modalMode === "create" ? "linear-gradient(135deg,#0ea5e9,#3b82f6)" : "linear-gradient(135deg,#8b5cf6,#6366f1)",
+                  background: modalMode === "create" ? "linear-gradient(135deg,#0a1628,#e63946)" : "linear-gradient(135deg,#0a1628,#475569)",
                   color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 16, flexShrink: 0,
                 }}>
                   {modalMode === "create" ? "✨" : "✏️"}
@@ -2146,22 +2319,40 @@ export default function CourseManager({ isInlineModal = false, onCloseInline, on
             </div>
 
                         {/* Wizard Header Progress — steps adapt to the selected course type */}
-            <div style={{ padding: "0 24px", borderBottom: "1px solid #e2e8f0", background: "#f8fafc", display: "flex", gap: 16, flexShrink: 0 }}>
-               {[
-                 { id: 0, label: "Course Type" },
-                 { id: 1, label: "Basic Info & SEO" },
-                 { id: 2, label: "Media & Pricing" },
-                 { id: 3, label: "Curriculum Mapping" },
-                 ...(formCourseType !== "ebook" && formCourseType !== "micro" ? [{ id: 4, label: "Teachers" }] : []),
-               ].map((s, i) => (
+            <div style={{ padding: "10px 24px", borderBottom: "1px solid #e2e8f0", background: "#fff", display: "flex", gap: 10, flexShrink: 0 }}>
+               {wizardSteps.map((s, i) => (
                  <button key={s.id} type="button" onClick={() => setWizardStep(s.id)} style={wizardTabStyle(wizardStep === s.id)}>
-                   <div style={wizardBadgeStyle(wizardStep === s.id)}>{i + 1}</div> {s.label}
+                   <div style={wizardBadgeStyle(wizardStep === s.id)}>{wizardStep === s.id ? i + 1 : <Icon name="check" size={10} />}</div>
+                   <span style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", lineHeight: 1.15 }}>
+                     <span>{s.label}</span>
+                     <span style={{ fontSize: 10, fontWeight: 600, opacity: 0.72, marginTop: 2 }}>{s.desc}</span>
+                   </span>
                  </button>
                ))}
             </div>
 
+            {/* Live course summary / completion strip */}
+            <div style={{ padding: "10px 28px", background: "#0a1628", color: "#e2e8f0", display: "flex", alignItems: "center", gap: 18, flexShrink: 0, borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                  <span style={{ width: 8, height: 8, borderRadius: 8, background: formStatus === "PUBLISHED" ? "#22c55e" : formStatus === "ARCHIVED" ? "#94a3b8" : "#f59e0b", boxShadow: "0 0 12px rgba(255,255,255,0.25)", flexShrink: 0 }} />
+                  <span style={{ fontSize: 13, fontWeight: 850, color: "#fff", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{formTitle.trim() || "Untitled course"}</span>
+                  <span style={{ fontSize: 10, fontWeight: 900, letterSpacing: "0.6px", color: "#fca5a5", background: "rgba(230,57,70,0.16)", border: "1px solid rgba(230,57,70,0.32)", borderRadius: 999, padding: "3px 8px", flexShrink: 0 }}>{selectedCourseType?.label || "Live Batch"}</span>
+                </div>
+                <div style={{ marginTop: 4, fontSize: 11, color: "#94a3b8", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {formSubjectIds.length} subject{formSubjectIds.length !== 1 ? "s" : ""} · {formChapterIds.length} chapter{formChapterIds.length !== 1 ? "s" : ""} · {formIsFree ? "Free" : formPrice !== "" ? `₹${formPrice}` : "Price not set"} · {formStatus}
+                </div>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 190 }}>
+                <div style={{ flex: 1, height: 7, borderRadius: 999, background: "rgba(255,255,255,0.12)", overflow: "hidden" }}>
+                  <div style={{ width: `${completionPercent}%`, height: "100%", borderRadius: 999, background: "linear-gradient(90deg,#e63946,#ff8fa3)", transition: "width 0.25s ease" }} />
+                </div>
+                <span style={{ fontSize: 11, fontWeight: 900, color: "#fff", minWidth: 36, textAlign: "right" }}>{completionPercent}%</span>
+              </div>
+            </div>
+
             {/* Modal Body */}
-            <div className="custom-scroll" style={{ flex: 1, minHeight: 0, padding: "24px 32px", overflow: "hidden", display: "flex", flexDirection: "column", background: "#fff", boxSizing: "border-box" }}>
+            <div className="custom-scroll" style={{ flex: 1, minHeight: 0, padding: "24px 32px", overflow: "hidden", display: "flex", flexDirection: "column", background: "linear-gradient(180deg,#f8fafc 0%,#ffffff 26%)", boxSizing: "border-box" }}>
 
                {/* ── STEP 0: Course Type ── */}
                {wizardStep === 0 && (
@@ -2169,13 +2360,17 @@ export default function CourseManager({ isInlineModal = false, onCloseInline, on
                     <div style={{ maxWidth: 980, margin: "0 auto" }}>
                       <h3 style={{ margin: "8px 0 4px", fontSize: 18, fontWeight: 800, color: "#0f172a" }}>What kind of course is this?</h3>
                       <p style={{ margin: "0 0 20px", fontSize: 13, color: "#64748b" }}>The wizard adapts to the type you pick — eBook and micro courses skip teachers and live-class scheduling.</p>
-                      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 16 }}>
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 16 }}>
                         {COURSE_TYPES.map(t => {
                           const active = formCourseType === t.value;
                           return (
                             <div
                               key={t.value}
                               onClick={() => setFormCourseType(t.value)}
+                              role="button"
+                              tabIndex={0}
+                              aria-pressed={active}
+                              onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setFormCourseType(t.value); } }}
                               style={{
                                 border: `2px solid ${active ? t.accent : "#e2e8f0"}`,
                                 background: active ? `${t.accent}0d` : "#fff",
@@ -2220,7 +2415,7 @@ export default function CourseManager({ isInlineModal = false, onCloseInline, on
 
                       <div style={{ marginTop: 20, display: "flex", justifyContent: "flex-end" }}>
                         <button type="button" onClick={() => setWizardStep(1)}
-                          style={{ background: "#0ea5e9", color: "#fff", border: "none", padding: "10px 26px", borderRadius: 8, fontSize: 13, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 8 }}>
+                          style={{ background: "linear-gradient(135deg,#e63946,#ff6b6b)", color: "#fff", border: "none", padding: "11px 26px", borderRadius: 10, fontSize: 13, fontWeight: 850, cursor: "pointer", display: "flex", alignItems: "center", gap: 8, boxShadow: "0 8px 20px rgba(230,57,70,0.25)" }}>
                           Continue <Icon name="arrow-right" size={14} />
                         </button>
                       </div>
@@ -3148,11 +3343,16 @@ export default function CourseManager({ isInlineModal = false, onCloseInline, on
             </div>
             
             {/* Modal Footer */}
-            <div style={{ padding: "14px 24px", borderTop: "1px solid #e2e8f0", background: "#f8fafc", display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 12 }}>
-              {formError && <span style={{ color: "#ef4444", fontSize: 12, fontWeight: 600 }}>⚠ {formError}</span>}
-              <button type="button" onClick={() => { if (isInlineModal) { if (onCloseInline) onCloseInline(); } else { closeModal(); } }} style={{ background: "#fff", border: "1px solid #e2e8f0", color: "#64748b", padding: "8px 20px", borderRadius: 6, fontSize: 13, fontWeight: 700, cursor: "pointer" }}>Cancel</button>
-              <button type="button" onClick={handleSave} disabled={saving} style={{ background: saving ? "#94a3b8" : "#0ea5e9", color: "#fff", border: "none", padding: "8px 28px", borderRadius: 6, fontSize: 13, fontWeight: 700, cursor: saving ? "not-allowed" : "pointer", boxShadow: saving ? "none" : "0 2px 8px rgba(14,165,233,0.25)" }}>
-                {saving ? "Saving..." : "Save Course"}
+            <div style={{ padding: "14px 28px", borderTop: "1px solid #e2e8f0", background: "rgba(248,250,252,0.94)", backdropFilter: "blur(12px)", display: "flex", alignItems: "center", gap: 12 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, flex: 1 }}>
+                <span style={{ fontSize: 11, fontWeight: 900, color: "#64748b", letterSpacing: "0.5px", textTransform: "uppercase" }}>Step {currentWizardIndex + 1} of {wizardSteps.length}</span>
+                <button type="button" disabled={currentWizardIndex === 0} onClick={() => setWizardStep(wizardSteps[Math.max(0, currentWizardIndex - 1)].id)} style={{ background: "#fff", border: "1px solid #dbe3ec", color: currentWizardIndex === 0 ? "#cbd5e1" : "#334155", padding: "9px 16px", borderRadius: 10, fontSize: 12, fontWeight: 850, cursor: currentWizardIndex === 0 ? "not-allowed" : "pointer" }}>← Back</button>
+                <button type="button" disabled={currentWizardIndex >= wizardSteps.length - 1} onClick={() => setWizardStep(wizardSteps[Math.min(wizardSteps.length - 1, currentWizardIndex + 1)].id)} style={{ background: currentWizardIndex >= wizardSteps.length - 1 ? "#f1f5f9" : "#0a1628", border: "1px solid #0a1628", color: currentWizardIndex >= wizardSteps.length - 1 ? "#94a3b8" : "#fff", padding: "9px 16px", borderRadius: 10, fontSize: 12, fontWeight: 850, cursor: currentWizardIndex >= wizardSteps.length - 1 ? "not-allowed" : "pointer" }}>Next →</button>
+              </div>
+              {formError && <span style={{ color: "#dc2626", fontSize: 12, fontWeight: 700, background: "#fef2f2", border: "1px solid #fecaca", borderRadius: 999, padding: "7px 11px" }}>⚠ {formError}</span>}
+              <button type="button" onClick={() => { if (isInlineModal) { if (onCloseInline) onCloseInline(); } else { closeModal(); } }} style={{ background: "#fff", border: "1px solid #dbe3ec", color: "#64748b", padding: "10px 20px", borderRadius: 10, fontSize: 13, fontWeight: 800, cursor: "pointer" }}>Cancel</button>
+              <button type="button" onClick={handleSave} disabled={saving} style={{ background: saving ? "#94a3b8" : "linear-gradient(135deg,#e63946,#ff6b6b)", color: "#fff", border: "none", padding: "10px 30px", borderRadius: 10, fontSize: 13, fontWeight: 900, cursor: saving ? "not-allowed" : "pointer", boxShadow: saving ? "none" : "0 8px 22px rgba(230,57,70,0.28)", display: "flex", alignItems: "center", gap: 8 }}>
+                <Icon name="save" size={14} /> {saving ? "Saving..." : modalMode === "create" ? "Create Course" : "Save Changes"}
               </button>
             </div>
             
