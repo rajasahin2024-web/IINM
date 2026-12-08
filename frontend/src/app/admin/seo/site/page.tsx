@@ -103,7 +103,26 @@ function SeoSiteInner() {
     llms_txt: "",
     llms_full_enabled: true,
     ai_bot_allow: "{}",
+    // ── Organization identity (structured entity fields) ──
+    org_legal_name: "",
+    org_alternate_name: "",
+    org_type: "",
+    org_phone: "",
+    org_email: "",
+    org_address_line1: "",
+    org_address_line2: "",
+    org_city: "",
+    org_state: "",
+    org_country: "",
+    org_postal_code: "",
+    org_latitude: "",
+    org_longitude: "",
+    org_same_as: "[]",
+    org_founder_name: "",
+    org_founding_date: "",
+    org_accreditation: "",
   });
+  const [schemaError, setSchemaError] = useState<string | null>(null);
   const [siteName, setSiteName] = useState("IINM");
   const [metaDesc, setMetaDesc] = useState("");
   const [faviconUrl, setFaviconUrl] = useState("");
@@ -163,6 +182,23 @@ function SeoSiteInner() {
           llms_txt: data.llms_txt || "",
           llms_full_enabled: data.llms_full_enabled !== false,
           ai_bot_allow: data.ai_bot_allow || "{}",
+          org_legal_name: data.org_legal_name || "",
+          org_alternate_name: data.org_alternate_name || "",
+          org_type: data.org_type || "",
+          org_phone: data.org_phone || "",
+          org_email: data.org_email || "",
+          org_address_line1: data.org_address_line1 || "",
+          org_address_line2: data.org_address_line2 || "",
+          org_city: data.org_city || "",
+          org_state: data.org_state || "",
+          org_country: data.org_country || "",
+          org_postal_code: data.org_postal_code || "",
+          org_latitude: data.org_latitude != null ? String(data.org_latitude) : "",
+          org_longitude: data.org_longitude != null ? String(data.org_longitude) : "",
+          org_same_as: data.org_same_as || "[]",
+          org_founder_name: data.org_founder_name || "",
+          org_founding_date: data.org_founding_date || "",
+          org_accreditation: data.org_accreditation || "",
         });
       }
       if (siteRes.ok) {
@@ -176,16 +212,63 @@ function SeoSiteInner() {
   };
 
   const handleSave = async () => {
+    // Client-side pre-validation mirrors the backend so admins get instant
+    // feedback; the backend still rejects invalid values with a clear error.
+    const schema = form.organization_schema.trim();
+    if (schema) {
+      try {
+        const parsed = JSON.parse(schema);
+        const items = Array.isArray(parsed) ? parsed : [parsed];
+        for (const item of items) {
+          if (!item || typeof item !== "object" || Array.isArray(item)) {
+            setSchemaError("Schema must be a JSON object (or array of objects).");
+            toast.error("Organization schema is not valid JSON-LD.");
+            return;
+          }
+          if (!item["@context"] || !item["@type"]) {
+            setSchemaError('Each schema object needs "@context": "https://schema.org" and "@type".');
+            toast.error("Organization schema is missing @context or @type.");
+            return;
+          }
+        }
+      } catch (e: any) {
+        setSchemaError(`Invalid JSON: ${e.message}`);
+        toast.error("Organization schema is not valid JSON.");
+        return;
+      }
+    }
+    setSchemaError(null);
+    const sameAs = form.org_same_as.trim();
+    if (sameAs) {
+      try {
+        const parsed = JSON.parse(sameAs);
+        if (!Array.isArray(parsed)) {
+          toast.error('"Same as" social links must be a JSON array of URLs.');
+          return;
+        }
+      } catch {
+        toast.error('"Same as" social links must be valid JSON, e.g. ["https://x.com/iinmedu"].');
+        return;
+      }
+    }
     setSaving(true);
     try {
       const res = await apiFetch(`${BASE_URL}/api/seo/site`, {
         method: "PUT", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        body: JSON.stringify({
+          ...form,
+          org_latitude: form.org_latitude.trim() === "" ? null : parseFloat(form.org_latitude),
+          org_longitude: form.org_longitude.trim() === "" ? null : parseFloat(form.org_longitude),
+        }),
       });
-      if (!res.ok) throw new Error("Failed");
-      toast.success("SEO settings saved.");
-    } catch { toast.error("Failed to save."); }
-    finally { setSaving(false); }
+      if (!res.ok) {
+        const err = await res.json().catch(() => null);
+        throw new Error(err?.detail || `Save failed (HTTP ${res.status})`);
+      }
+      toast.success("SEO settings saved. Public output updates after the cache window (≈5 min).");
+    } catch (err: any) {
+      toast.error(err.message || "Failed to save.");
+    } finally { setSaving(false); }
   };
 
   if (loading) return <div className="manager-content"><div className="skeleton sk-h1"></div></div>;
@@ -250,6 +333,91 @@ function SeoSiteInner() {
           </div>
 
           <div style={S.card}>
+            <h3 style={S.sectionTitle}>Organization Identity</h3>
+            <p style={{ margin: "0 0 14px", fontSize: 12, color: "#64748b", lineHeight: 1.6 }}>
+              Verified entity facts used by the Organization schema, contact output and AI answer engines
+              (GEO). Only fill what is officially verified — unknown fields are omitted from public output, never guessed.
+            </p>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+              <div>
+                <label style={S.label}>Legal Name</label>
+                <input style={S.input} value={form.org_legal_name} onChange={(e) => setForm({ ...form, org_legal_name: e.target.value })} placeholder="Indian Institute of New Media" />
+              </div>
+              <div>
+                <label style={S.label}>Alternate / Brand Name</label>
+                <input style={S.input} value={form.org_alternate_name} onChange={(e) => setForm({ ...form, org_alternate_name: e.target.value })} placeholder="IINM" />
+              </div>
+              <div>
+                <label style={S.label}>Phone</label>
+                <input style={S.input} value={form.org_phone} onChange={(e) => setForm({ ...form, org_phone: e.target.value })} placeholder="+91-..." />
+              </div>
+              <div>
+                <label style={S.label}>Email</label>
+                <input style={S.input} value={form.org_email} onChange={(e) => setForm({ ...form, org_email: e.target.value })} placeholder="info@iinmedu.com" />
+              </div>
+              <div style={{ gridColumn: "1 / -1" }}>
+                <label style={S.label}>Address Line 1</label>
+                <input style={S.input} value={form.org_address_line1} onChange={(e) => setForm({ ...form, org_address_line1: e.target.value })} placeholder="Street address" />
+              </div>
+              <div style={{ gridColumn: "1 / -1" }}>
+                <label style={S.label}>Address Line 2</label>
+                <input style={S.input} value={form.org_address_line2} onChange={(e) => setForm({ ...form, org_address_line2: e.target.value })} placeholder="Area / landmark" />
+              </div>
+              <div>
+                <label style={S.label}>City</label>
+                <input style={S.input} value={form.org_city} onChange={(e) => setForm({ ...form, org_city: e.target.value })} />
+              </div>
+              <div>
+                <label style={S.label}>State</label>
+                <input style={S.input} value={form.org_state} onChange={(e) => setForm({ ...form, org_state: e.target.value })} />
+              </div>
+              <div>
+                <label style={S.label}>Country</label>
+                <input style={S.input} value={form.org_country} onChange={(e) => setForm({ ...form, org_country: e.target.value })} placeholder="India" />
+              </div>
+              <div>
+                <label style={S.label}>Postal Code</label>
+                <input style={S.input} value={form.org_postal_code} onChange={(e) => setForm({ ...form, org_postal_code: e.target.value })} />
+              </div>
+              <div>
+                <label style={S.label}>Latitude</label>
+                <input style={S.input} value={form.org_latitude} onChange={(e) => setForm({ ...form, org_latitude: e.target.value })} placeholder="22.5726" />
+              </div>
+              <div>
+                <label style={S.label}>Longitude</label>
+                <input style={S.input} value={form.org_longitude} onChange={(e) => setForm({ ...form, org_longitude: e.target.value })} placeholder="88.3639" />
+              </div>
+              <div>
+                <label style={S.label}>Founder Name</label>
+                <input style={S.input} value={form.org_founder_name} onChange={(e) => setForm({ ...form, org_founder_name: e.target.value })} />
+              </div>
+              <div>
+                <label style={S.label}>Founding Date</label>
+                <input style={S.input} value={form.org_founding_date} onChange={(e) => setForm({ ...form, org_founding_date: e.target.value })} placeholder="YYYY-MM-DD" />
+              </div>
+              <div style={{ gridColumn: "1 / -1" }}>
+                <label style={S.label}>Social Profiles — "Same As" (JSON array)</label>
+                <textarea
+                  style={{ ...S.input, minHeight: 70, fontFamily: "monospace", fontSize: 13, resize: "vertical" }}
+                  value={form.org_same_as}
+                  onChange={(e) => setForm({ ...form, org_same_as: e.target.value })}
+                  placeholder='["https://x.com/iinmedu", "https://linkedin.com/company/iinm"]'
+                />
+                <div style={S.hint}>JSON array of absolute URLs. Invalid JSON is rejected on save.</div>
+              </div>
+              <div style={{ gridColumn: "1 / -1" }}>
+                <label style={S.label}>Accreditation / Recognition (verified only)</label>
+                <textarea
+                  style={{ ...S.input, minHeight: 60, resize: "vertical" }}
+                  value={form.org_accreditation}
+                  onChange={(e) => setForm({ ...form, org_accreditation: e.target.value })}
+                  placeholder="Official recognitions — leave empty if none verified"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div style={S.card}>
             <h3 style={S.sectionTitle}>Default OG Image</h3>
             <ImageUpload
               label="Open Graph Image (1200x630 recommended)"
@@ -261,8 +429,13 @@ function SeoSiteInner() {
 
           <div style={S.card}>
             <h3 style={S.sectionTitle}>Organization Schema (JSON-LD)</h3>
-            <JsonEditor value={form.organization_schema} onChange={(v) => setForm({ ...form, organization_schema: v })} minHeight={180} />
-            <div style={S.hint}>Override the default EducationalOrganization schema. Leave empty for auto-generated.</div>
+            <JsonEditor value={form.organization_schema} onChange={(v) => { setForm({ ...form, organization_schema: v }); setSchemaError(null); }} minHeight={180} />
+            {schemaError && (
+              <div style={{ marginTop: 8, padding: "8px 12px", background: "#fef2f2", border: "1px solid #fecaca", color: "#b91c1c", fontSize: 12 }}>
+                ⚠ {schemaError}
+              </div>
+            )}
+            <div style={S.hint}>Override the default EducationalOrganization schema. Leave empty for auto-generated. Invalid JSON is rejected on save (public pages are never broken by a bad schema).</div>
 
             {/* AI Generate */}
             <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid #f1f5f9" }}>

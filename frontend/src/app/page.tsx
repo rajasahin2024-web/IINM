@@ -11,10 +11,11 @@ import FounderDeskSection from "../components/FounderDeskSection";
 import StudentReelsSection from "../components/StudentReelsSection";
 import TrustedLearnersSection from "../components/TrustedLearnersSection";
 import PublicFooter from "../components/PublicFooter";
-import LazySection from "../components/LazySection";
 import AnimatedCTASection from "../components/AnimatedCTASection";
 import BlogSection from "../components/BlogSection";
 import { serverFetch, isDbDown } from "@/lib/serverFetch";
+import { stripTitleBrand, brandFromSiteName, normalizeCanonicalPath, parseCustomSchema, type SeoPageMeta } from "@/lib/seo";
+import { buildOrganizationSchema, buildWebSiteSchema } from "@/lib/schema";
 import JsonLd from "@/components/JsonLd";
 import "./home.css";
 
@@ -116,21 +117,42 @@ export async function generateMetadata(): Promise<Metadata> {
   const baseUrl = site.canonical_base_url
     ? site.canonical_base_url.replace(/\/$/, "")
     : "https://iinmedu.com";
-  const ogImage = (pageMeta && !isDbDown(pageMeta) && pageMeta.og_image_url)
-    ? pageMeta.og_image_url
+  const siteName = site.site_name || "IINM";
+  const meta = pageMeta && !isDbDown(pageMeta) ? pageMeta : null;
+  const ogImage = meta?.og_image_url
+    ? meta.og_image_url
     : (site.og_image_url || undefined);
+  // Raw titles from admin may already end with "| IINM" — strip it so the
+  // root template appends the brand exactly once (no "… | IINM | IINM").
+  // Suffix/strip use the SHORT brand: site_name may embed a tagline
+  // ("IINM | AI Courses, …") which must not leak into title suffixes.
+  const brand = brandFromSiteName(siteName);
+  const seoTitle = meta?.seo_title || "";
+  const cleanTitle = stripTitleBrand(seoTitle, brand);
+  const seoDescription = meta?.seo_description || site.meta_description || "AI-Powered Connected Learning Platform";
+  // Admin canonical_path override (normalized, falls back to "/").
+  const canonicalPath = normalizeCanonicalPath(meta?.canonical_path) || "/";
+  // Robots: page-level controls win; fall back to the global default.
+  const robotsIndex = meta?.robots_index ?? (site.default_robots_index !== false);
+  const robotsFollow = meta?.robots_follow ?? true;
   return {
-    title: (pageMeta && !isDbDown(pageMeta) && pageMeta.seo_title) || site.site_name || "IINM",
-    description: (pageMeta && !isDbDown(pageMeta) && pageMeta.seo_description) || site.meta_description || "AI-Powered Connected Learning Platform",
+    title: cleanTitle ? cleanTitle : { absolute: siteName },
+    description: seoDescription,
     alternates: {
-      canonical: `${baseUrl}/`,
+      canonical: `${baseUrl}${canonicalPath}`,
+    },
+    robots: {
+      index: robotsIndex,
+      follow: robotsFollow,
     },
     openGraph: {
-      title: (pageMeta && !isDbDown(pageMeta) && pageMeta.seo_title) || site.site_name || "IINM",
-      description: (pageMeta && !isDbDown(pageMeta) && pageMeta.seo_description) || site.meta_description || "",
-      siteName: site.site_name || "IINM",
+      title: cleanTitle ? `${cleanTitle} | ${brand}` : siteName,
+      description: seoDescription,
+      siteName,
       images: ogImage ? [{ url: ogImage }] : undefined,
       type: "website",
+      locale: "en_IN",
+      url: `${baseUrl}${canonicalPath}`,
     },
   };
 }
@@ -143,43 +165,33 @@ export default async function Home() {
   const baseUrl = site?.canonical_base_url
     ? site.canonical_base_url.replace(/\/$/, "")
     : "https://iinmedu.com";
-  const siteName = site?.site_name || "IINM";
-  const orgSchema: Record<string, any> = {
-    "@context": "https://schema.org",
-    "@type": "EducationalOrganization",
-    name: siteName,
-    url: baseUrl,
-    description: site?.meta_description || "AI-Powered Connected Learning Platform",
-  };
-  if (site?.logo_url) {
-    orgSchema.logo = { "@type": "ImageObject", url: site.logo_url.startsWith("http") ? site.logo_url : `${baseUrl}${site.logo_url}` };
-  }
-  // Parse organization_schema override if set
+
+  // Organization schema is built centrally from verified admin-controlled
+  // fields (structured org identity + site settings + contact settings), then
+  // the admin override is merged field-by-field (unverified trust claims like
+  // aggregateRating are stripped inside the builder).
   const seoSite = await serverFetch("/seo/site", REVALIDATE);
-  if (seoSite && !isDbDown(seoSite) && (seoSite as any).organization_schema) {
-    try {
-      const custom = JSON.parse((seoSite as any).organization_schema);
-      Object.assign(orgSchema, custom);
-    } catch {
-      // keep default
-    }
-  }
-  const websiteSchema = {
-    "@context": "https://schema.org",
-    "@type": "WebSite",
-    name: siteName,
-    url: baseUrl,
-    potentialAction: {
-      "@type": "SearchAction",
-      target: `${baseUrl}/courses?search={search_term_string}`,
-      "query-input": "required name=search_term_string",
-    },
-  };
+  const seoSiteData = seoSite && !isDbDown(seoSite) ? seoSite : null;
+  const orgSchema = buildOrganizationSchema({
+    baseUrl,
+    site,
+    contact: data.contactSettings,
+    orgIdentity: seoSiteData,
+    overrideJson: seoSiteData?.organization_schema ?? null,
+  });
+  const websiteSchema = buildWebSiteSchema(baseUrl, site?.site_name);
+
+  // Admin custom page schema (seo_page_meta.schema_json for "home") —
+  // rendered in addition to the auto org/website schemas.
+  const homeMetaRes = await serverFetch("/seo/pages/home", REVALIDATE);
+  const homeCustomSchema = parseCustomSchema(
+    homeMetaRes && !isDbDown(homeMetaRes) ? (homeMetaRes as SeoPageMeta) : null
+  );
 
   return (
     <div className="hp-root" style={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
       {/* ── SEO JSON-LD ── */}
-      <JsonLd data={[orgSchema, websiteSchema]} />
+      <JsonLd data={homeCustomSchema ? [orgSchema, websiteSchema, homeCustomSchema] : [orgSchema, websiteSchema]} />
       {/* ── IMMEDIATE (Above-the-fold) ── */}
       <PublicNavbar
         initialSiteSettings={data.site}
@@ -189,58 +201,43 @@ export default async function Home() {
       <HeroSlider initialData={data.hero} />
       <PartnerSection initialData={data.partners} />
 
-      {/* ── LAZY (Below-the-fold, load when scrolled near viewport) ── */}
-      <LazySection fallbackHeight={500}>
-        <CourseCategoriesSection initialData={data.categories} />
-      </LazySection>
+      {/* ── Below-the-fold sections ──
+       * LazySection conditional mount removed: every section now renders in
+       * the initial HTML so crawlers/LLM fetchers see the full page without
+       * JS. Visual scroll-reveal animations inside each section remain. */}
+      <CourseCategoriesSection initialData={data.categories} />
 
-      <LazySection fallbackHeight={1200}>
-        <AIEcosystemSection
-          initialSection={data.aiSection}
-          initialCards={data.aiCards}
-        />
-      </LazySection>
+      <AIEcosystemSection
+        initialSection={data.aiSection}
+        initialCards={data.aiCards}
+      />
 
-      <LazySection fallbackHeight={600}>
-        <RecentlyLaunchedCourses
-          initialSection={data.recentCourses?.section}
-          initialCards={data.recentCourseCards}
-        />
-      </LazySection>
+      <RecentlyLaunchedCourses
+        initialSection={data.recentCourses?.section}
+        initialCards={data.recentCourseCards}
+      />
 
-      <LazySection fallbackHeight={700}>
-        <FounderDeskSection initialData={data.founderDesk?.section} />
-      </LazySection>
+      <FounderDeskSection initialData={data.founderDesk?.section} />
 
-      <LazySection fallbackHeight={700}>
-        <StudentReelsSection
-          initialSection={data.studentReels?.section}
-          initialReels={data.studentReels?.reels}
-        />
-      </LazySection>
+      <StudentReelsSection
+        initialSection={data.studentReels?.section}
+        initialReels={data.studentReels?.reels}
+      />
 
-      <LazySection fallbackHeight={500}>
-        <TrustedLearnersSection
-          initialSection={data.learnerReviews?.section}
-          initialReviews={data.learnerReviews?.reviews}
-        />
-      </LazySection>
+      <TrustedLearnersSection
+        initialSection={data.learnerReviews?.section}
+        initialReviews={data.learnerReviews?.reviews}
+      />
 
-      <LazySection fallbackHeight={500}>
-        <AnimatedCTASection initialData={data.ctaSection} />
-      </LazySection>
+      <AnimatedCTASection initialData={data.ctaSection} />
 
-      <LazySection fallbackHeight={600}>
-        <BlogSection initialData={data.blogPosts?.items} />
-      </LazySection>
+      <BlogSection initialData={data.blogPosts?.items} />
 
-      <LazySection fallbackHeight={400}>
-        <PublicFooter
-          initialSiteSettings={data.site}
-          initialFooterMenu={data.footerMenu}
-          initialContactSettings={data.contactSettings}
-        />
-      </LazySection>
+      <PublicFooter
+        initialSiteSettings={data.site}
+        initialFooterMenu={data.footerMenu}
+        initialContactSettings={data.contactSettings}
+      />
     </div>
   );
 }

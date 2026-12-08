@@ -23,18 +23,21 @@ function SeoDashboardInner() {
   const [loading, setLoading] = useState(true);
   const [sitemap, setSitemap] = useState<any>(null);
   const [gscStats, setGscStats] = useState<any>(null);
+  const [validation, setValidation] = useState<any>(null);
   const [pinging, setPinging] = useState(false);
 
   useEffect(() => { loadData(); }, []);
 
   const loadData = async () => {
     try {
-      const [smRes, gscRes] = await Promise.all([
+      const [smRes, gscRes, valRes] = await Promise.all([
         apiFetch(`${BASE_URL}/api/seo/sitemap-status`),
         apiFetch(`${BASE_URL}/api/seo/gsc/stats`).catch(() => null),
+        apiFetch(`${BASE_URL}/api/seo/validation/summary`).catch(() => null),
       ]);
       if (smRes.ok) setSitemap(await smRes.json());
       if (gscRes && gscRes.ok) setGscStats(await gscRes.json());
+      if (valRes && valRes.ok) setValidation(await valRes.json());
     } catch { toast.error("Failed to load SEO data."); }
     finally { setLoading(false); }
   };
@@ -87,6 +90,36 @@ function SeoDashboardInner() {
           <div style={S.statValue}>{summary.avg_position}</div>
         </div>
       </div>
+
+      {/* Validation summary — control-plane health (schema JSON, canonical, redirects, llms) */}
+      {validation && (
+        <div style={{ ...S.card, marginBottom: 16 }}>
+          <h3 style={{ ...S.sectionTitle, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <span>Validation Status</span>
+            <span style={{
+              fontSize: 11, fontWeight: 700, padding: "3px 10px",
+              background: validation.overall === "ok" ? "#f0fdf4" : validation.overall === "warnings" ? "#fffbeb" : "#fef2f2",
+              color: validation.overall === "ok" ? "#15803d" : validation.overall === "warnings" ? "#b45309" : "#b91c1c",
+            }}>
+              {validation.overall === "ok" ? "ALL CHECKS PASSED" : validation.overall === "warnings" ? `${validation.warning_count} WARNING(S)` : `${validation.error_count} ERROR(S)`}
+            </span>
+          </h3>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            {validation.checks.map((c: any, i: number) => (
+              <div key={i} style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13 }}>
+                <span style={{
+                  width: 10, height: 10, borderRadius: "50%", flexShrink: 0,
+                  background: c.level === "ok" ? "#22c55e" : c.level === "warning" ? "#f59e0b" : c.level === "error" ? "#ef4444" : "#94a3b8",
+                }} />
+                <span style={{ color: c.level === "error" ? "#b91c1c" : "#334155" }}>{c.message}</span>
+                {c.fix_path && c.level !== "ok" && (
+                  <a href={c.fix_path} style={{ marginLeft: "auto", fontSize: 12, color: "#0a1628", fontWeight: 600, whiteSpace: "nowrap" }}>Fix →</a>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Quick actions */}
       <div style={{ ...S.card, marginBottom: 16 }}>

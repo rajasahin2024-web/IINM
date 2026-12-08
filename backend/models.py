@@ -446,6 +446,25 @@ class SiteSettings(Base):
     ai_bot_allow             = Column(Text, nullable=True)           # JSON: {GPTBot:true, ClaudeBot:true, ...}
     gsc_refresh_token        = Column(Text, nullable=True)           # Google Search Console OAuth refresh token
 
+    # ── Organization identity (structured; feeds Organization schema + public entity output) ──
+    org_legal_name           = Column(String(255), nullable=True)
+    org_alternate_name       = Column(String(255), nullable=True)
+    org_type                 = Column(String(100), nullable=True)    # e.g. EducationalOrganization | Organization
+    org_phone                = Column(String(50), nullable=True)
+    org_email                = Column(String(255), nullable=True)
+    org_address_line1        = Column(String(255), nullable=True)
+    org_address_line2        = Column(String(255), nullable=True)
+    org_city                 = Column(String(100), nullable=True)
+    org_state                = Column(String(100), nullable=True)
+    org_country              = Column(String(100), nullable=True)
+    org_postal_code          = Column(String(20), nullable=True)
+    org_latitude             = Column(Float, nullable=True)
+    org_longitude            = Column(Float, nullable=True)
+    org_same_as              = Column(Text, nullable=True)           # JSON array of profile/social URLs
+    org_founder_name         = Column(String(255), nullable=True)
+    org_founding_date        = Column(String(20), nullable=True)     # ISO date string
+    org_accreditation        = Column(Text, nullable=True)           # verified accreditation/recognition notes
+
 
 class PaymentSettings(Base):
     __tablename__ = "payment_settings"
@@ -1773,6 +1792,13 @@ class SeoPageMeta(Base):
     canonical_path  = Column(String(255), nullable=True)
     og_image_url    = Column(Text, nullable=True)
     schema_json     = Column(Text, nullable=True)   # extra JSON-LD for this page
+    # ── Indexing controls (admin-controlled; None → sensible default in code) ──
+    robots_index      = Column(Boolean, nullable=True)   # None → True
+    robots_follow     = Column(Boolean, nullable=True)   # None → True
+    include_in_sitemap = Column(Boolean, nullable=True)  # None → True
+    include_in_llms    = Column(Boolean, nullable=True)  # None → True
+    schema_enabled     = Column(Boolean, nullable=True)  # None → True
+    meta_updated_at  = Column(DateTime(timezone=True), nullable=True)  # stamped on admin save
     updated_at      = Column(DateTime(timezone=True), onupdate=func.now())
 
 

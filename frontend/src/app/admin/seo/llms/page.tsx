@@ -22,14 +22,16 @@ function SeoLlmsInner() {
   const [source, setSource] = useState("auto");
   const [saving, setSaving] = useState(false);
   const [previewFull, setPreviewFull] = useState("");
+  const [fullEnabled, setFullEnabled] = useState(true);
 
   useEffect(() => { load(); }, []);
 
   const load = async () => {
     try {
-      const [txtRes, fullRes] = await Promise.all([
+      const [txtRes, fullRes, siteRes] = await Promise.all([
         apiFetch(`${BASE_URL}/api/seo/llms-txt`),
         apiFetch(`${BASE_URL}/api/seo/llms-full`),
+        apiFetch(`${BASE_URL}/api/seo/site`),
       ]);
       if (txtRes.ok) {
         const data = await txtRes.json();
@@ -39,6 +41,11 @@ function SeoLlmsInner() {
       if (fullRes.ok) {
         const data = await fullRes.json();
         setPreviewFull(data.content || "");
+        if (data.enabled === false) setFullEnabled(false);
+      }
+      if (siteRes.ok) {
+        const data = await siteRes.json();
+        setFullEnabled(data.llms_full_enabled !== false);
       }
     } catch { toast.error("Failed to load."); }
     finally { setLoading(false); }
@@ -107,8 +114,22 @@ function SeoLlmsInner() {
       <div style={S.card}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
           <h3 style={{ fontSize: 14, fontWeight: 700, margin: 0 }}>llms-full.txt (Auto-Generated)</h3>
-          <a href={`/llms-full.txt`} target="_blank" rel="noopener noreferrer" style={S.btnGhost}>View Live</a>
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <span style={{
+              fontSize: 11, fontWeight: 700, padding: "3px 10px",
+              background: fullEnabled ? "#f0fdf4" : "#fef2f2",
+              color: fullEnabled ? "#15803d" : "#b91c1c",
+            }}>
+              {fullEnabled ? "ENABLED" : "DISABLED — /llms-full.txt returns 404"}
+            </span>
+            <a href={`/llms-full.txt`} target="_blank" rel="noopener noreferrer" style={S.btnGhost}>View Live</a>
+          </div>
         </div>
+        {!fullEnabled && (
+          <div style={{ marginBottom: 12, padding: "10px 12px", background: "#fef2f2", border: "1px solid #fecaca", fontSize: 12, color: "#b91c1c" }}>
+            llms-full is currently switched off. Enable it in <a href="/admin/seo/site" style={{ fontWeight: 600, textDecoration: "underline" }}>Site SEO → AEO / AI Crawler Settings</a>.
+          </div>
+        )}
         <p style={{ fontSize: 13, color: "#64748b", marginBottom: 12 }}>Full content dump for AI models. Auto-generated from all published courses, blog posts, and FAQs. Not editable — update content to change this.</p>
         <pre style={{ background: "#f8fafc", padding: 16, fontSize: 12, fontFamily: "monospace", overflow: "auto", maxHeight: 400, color: "#475569", margin: 0, whiteSpace: "pre-wrap" }}>
           {previewFull.slice(0, 3000)}{previewFull.length > 3000 ? "\n\n... (truncated preview)" : ""}

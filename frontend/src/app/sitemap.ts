@@ -4,19 +4,19 @@ import { serverFetch } from "@/lib/serverFetch";
 // ── Revalidation: 1 hour ──
 const REVALIDATE = 3600;
 
-// Static pages that should always be in the sitemap
-const STATIC_PAGES: { path: string; priority: number; changeFrequency: "daily" | "weekly" | "monthly" | "yearly" | "always" | "hourly" | "never" }[] = [
-  { path: "", priority: 1.0, changeFrequency: "daily" },
-  { path: "/courses", priority: 0.9, changeFrequency: "daily" },
+// Static page path → admin page key in seo_page_meta (include_in_sitemap control)
+const STATIC_PAGES: { path: string; pageKey?: string; priority: number; changeFrequency: "daily" | "weekly" | "monthly" | "yearly" | "always" | "hourly" | "never" }[] = [
+  { path: "", pageKey: "home", priority: 1.0, changeFrequency: "daily" },
+  { path: "/courses", pageKey: "courses_list", priority: 0.9, changeFrequency: "daily" },
   { path: "/micro-courses", priority: 0.9, changeFrequency: "daily" },
-  { path: "/blog", priority: 0.8, changeFrequency: "daily" },
-  { path: "/about-us", priority: 0.6, changeFrequency: "monthly" },
-  { path: "/about-iinm", priority: 0.6, changeFrequency: "monthly" },
+  { path: "/blog", pageKey: "blog_list", priority: 0.8, changeFrequency: "daily" },
+  { path: "/about-us", pageKey: "about_us", priority: 0.6, changeFrequency: "monthly" },
+  { path: "/about-iinm", pageKey: "about_iinm", priority: 0.6, changeFrequency: "monthly" },
   { path: "/mission-vision", priority: 0.8, changeFrequency: "monthly" },
   { path: "/certification", priority: 0.8, changeFrequency: "monthly" },
   { path: "/sample-certificate", priority: 0.8, changeFrequency: "monthly" },
   { path: "/our-team", priority: 0.8, changeFrequency: "monthly" },
-  { path: "/contact-us", priority: 0.6, changeFrequency: "monthly" },
+  { path: "/contact-us", pageKey: "contact_us", priority: 0.6, changeFrequency: "monthly" },
   { path: "/career", priority: 0.7, changeFrequency: "weekly" },
 ];
 
@@ -26,21 +26,31 @@ function getBaseUrl(site: any): string {
 }
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  // Fetch site settings + courses + blogs + static pages + career jobs in parallel
-  const [site, coursesData, blogsData, pagesData, careerData] = await Promise.all([
+  // Fetch site settings + courses + blogs + static pages + career jobs + admin page meta in parallel
+  const [site, coursesData, blogsData, pagesData, careerData, seoPagesData] = await Promise.all([
     serverFetch("/settings/site", REVALIDATE),
     serverFetch("/public/courses?limit=1000", REVALIDATE),
     serverFetch("/blogs?status=published&limit=1000", REVALIDATE),
     serverFetch("/pages/published", REVALIDATE),
     serverFetch("/career/jobs", REVALIDATE),
+    serverFetch("/seo/pages", REVALIDATE),
   ]);
 
   const baseUrl = getBaseUrl(site && !("__dbDown" in site) ? site : null);
 
+  // Admin include_in_sitemap controls per static page (default: include).
+  const sitemapExcluded = new Set<string>();
+  if (seoPagesData && !("__dbDown" in seoPagesData) && Array.isArray(seoPagesData)) {
+    for (const p of seoPagesData) {
+      if (p?.page_key && p.include_in_sitemap === false) sitemapExcluded.add(p.page_key);
+    }
+  }
+
   const entries: MetadataRoute.Sitemap = [];
 
-  // ── Static pages ──
+  // ── Static pages (respect admin include_in_sitemap) ──
   for (const page of STATIC_PAGES) {
+    if (page.pageKey && sitemapExcluded.has(page.pageKey)) continue;
     entries.push({
       url: `${baseUrl}${page.path}`,
       lastModified: new Date(),

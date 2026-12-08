@@ -127,9 +127,13 @@ function SeoPagesInner() {
   const [loading, setLoading] = useState(true);
   const [pages, setPages] = useState<any[]>([]);
   const [editing, setEditing] = useState<any | null>(null);
-  const [form, setForm] = useState({ seo_title: "", seo_description: "", seo_keywords: "", canonical_path: "", og_image_url: "", schema_json_ld: "" });
+  const [form, setForm] = useState({
+    seo_title: "", seo_description: "", seo_keywords: "", canonical_path: "", og_image_url: "", schema_json_ld: "",
+    robots_index: true, robots_follow: true, include_in_sitemap: true, include_in_llms: true, schema_enabled: true,
+  });
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [schemaStatus, setSchemaStatus] = useState<{ valid: boolean; message: string } | null>(null);
 
   // AI panel state
   interface ORModel { id: string; name: string; pricing?: { prompt?: string; completion?: string }; }
@@ -164,7 +168,13 @@ function SeoPagesInner() {
       canonical_path: page.canonical_path || "",
       og_image_url: page.og_image_url || "",
       schema_json_ld: page.schema_json || "",
+      robots_index: page.robots_index !== false,
+      robots_follow: page.robots_follow !== false,
+      include_in_sitemap: page.include_in_sitemap !== false,
+      include_in_llms: page.include_in_llms !== false,
+      schema_enabled: page.schema_enabled !== false,
     });
+    setSchemaStatus(null);
     const label = (page.page_key || "").replace(/_/g, " ");
     setCustomPrompt(`Generate SEO meta for the "${label}" page of IINM, an AI-powered connected learning platform. Highlight relevant courses, value propositions, and a clear call-to-action.`);
     setSelectedModel("");
@@ -211,18 +221,53 @@ function SeoPagesInner() {
     }
   };
 
+  // Live client-side schema validation status (backend re-validates on save).
+  const checkSchema = (value: string) => {
+    const v = value.trim();
+    if (!v) { setSchemaStatus(null); return; }
+    try {
+      const parsed = JSON.parse(v);
+      const items = Array.isArray(parsed) ? parsed : [parsed];
+      for (const item of items) {
+        if (!item || typeof item !== "object" || Array.isArray(item)) {
+          setSchemaStatus({ valid: false, message: "Schema must be a JSON object (or array of objects)." });
+          return;
+        }
+        if (!item["@context"] || !item["@type"]) {
+          setSchemaStatus({ valid: false, message: 'Missing "@context" or "@type".' });
+          return;
+        }
+      }
+      setSchemaStatus({ valid: true, message: "Valid JSON-LD." });
+    } catch (e: any) {
+      setSchemaStatus({ valid: false, message: `Invalid JSON: ${e.message}` });
+    }
+  };
+
   const handleSave = async () => {
+    // Canonical normalization preview (mirrors backend rules).
+    let canonical = form.canonical_path.trim();
+    if (canonical && !canonical.startsWith("/")) canonical = "/" + canonical;
+    // Block saving a schema the client already knows is invalid — the backend
+    // would reject it with 400 anyway; failing fast keeps public pages safe.
+    if (form.schema_json_ld.trim() && schemaStatus && !schemaStatus.valid) {
+      toast.error(`Cannot save: ${schemaStatus.message}`);
+      return;
+    }
     setSaving(true);
     try {
       const res = await apiFetch(`${BASE_URL}/api/seo/pages/${editing.page_key}`, {
         method: "PUT", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...form, page_key: editing.page_key }),
+        body: JSON.stringify({ ...form, canonical_path: canonical, page_key: editing.page_key }),
       });
-      if (!res.ok) throw new Error("Failed");
-      toast.success("Page SEO saved.");
+      if (!res.ok) {
+        const err = await res.json().catch(() => null);
+        throw new Error(err?.detail || `Save failed (HTTP ${res.status})`);
+      }
+      toast.success("Page SEO saved. Public output updates after the cache window (≈5 min).");
       setEditing(null);
       load();
-    } catch { toast.error("Failed to save."); }
+    } catch (err: any) { toast.error(err.message || "Failed to save."); }
     finally { setSaving(false); }
   };
 
@@ -351,6 +396,29 @@ function SeoPagesInner() {
                 <div style={{ marginBottom: 14 }}>
                   <label style={S.label}>Canonical Path</label>
                   <input style={S.input} value={form.canonical_path} onChange={(e) => setForm({ ...form, canonical_path: e.target.value })} placeholder="/about-us" />
+                  <div style={S.hint}>Site-relative path (leading "/" added automatically). Overrides the default canonical for this page. Query strings and fragments are stripped on save.</div>
+                </div>
+
+                {/* ── Indexing controls ── */}
+                <div style={{ marginBottom: 14, border: "1px solid #e2e8f0", padding: 14 }}>
+                  <label style={{ ...S.label, marginBottom: 10 }}>Indexing Controls</label>
+                  {([
+                    ["robots_index", "Allow indexing (robots index)"],
+                    ["robots_follow", "Allow following links (robots follow)"],
+                    ["include_in_sitemap", "Include in sitemap.xml"],
+                    ["include_in_llms", "Include in llms.txt content"],
+                    ["schema_enabled", "Enable custom schema below"],
+                  ] as const).map(([key, label]) => (
+                    <label key={key} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "#334155", marginBottom: 8, cursor: "pointer" }}>
+                      <input
+                        type="checkbox"
+                        checked={form[key]}
+                        onChange={(e) => setForm({ ...form, [key]: e.target.checked })}
+                      />
+                      {label}
+                    </label>
+                  ))}
+                  <div style={S.hint}>Unchecked "Allow indexing" emits noindex for this page. Changes reach public output after the cache window (≈5 min).</div>
                 </div>
 
                 {/* OG Image upload */}
@@ -383,7 +451,18 @@ function SeoPagesInner() {
 
                 <div style={{ marginBottom: 14 }}>
                   <label style={S.label}>Custom Schema (JSON-LD)</label>
-                  <textarea style={{ ...S.input, minHeight: 120, fontFamily: "monospace", fontSize: 13, resize: "vertical" }} value={form.schema_json_ld} onChange={(e) => setForm({ ...form, schema_json_ld: e.target.value })} placeholder='{"@context":"https://schema.org","@type":"WebPage",...}' />
+                  <textarea style={{ ...S.input, minHeight: 120, fontFamily: "monospace", fontSize: 13, resize: "vertical" }} value={form.schema_json_ld} onChange={(e) => { setForm({ ...form, schema_json_ld: e.target.value }); checkSchema(e.target.value); }} placeholder='{"@context":"https://schema.org","@type":"WebPage",...}' />
+                  {schemaStatus && (
+                    <div style={{
+                      marginTop: 6, padding: "6px 10px", fontSize: 12,
+                      background: schemaStatus.valid ? "#f0fdf4" : "#fef2f2",
+                      border: `1px solid ${schemaStatus.valid ? "#bbf7d0" : "#fecaca"}`,
+                      color: schemaStatus.valid ? "#15803d" : "#b91c1c",
+                    }}>
+                      {schemaStatus.valid ? "✓ " : "⚠ "}{schemaStatus.message}
+                    </div>
+                  )}
+                  <div style={S.hint}>{"Rendered as its own <script type=\"application/ld+json\"> tag on the public page when \"Enable custom schema\" is on. Invalid JSON is rejected on save."}</div>
                 </div>
 
                 <div style={{ marginBottom: 20 }}>

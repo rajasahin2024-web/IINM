@@ -77,7 +77,7 @@ function SeoRedirectsInner() {
           <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800, color: "#0f172a", display: "flex", alignItems: "center", gap: 10 }}>
             <Icon name="link" size={24} /> Redirect Manager
           </h1>
-          <p style={{ margin: "6px 0 0", fontSize: 13, color: "#64748b" }}>Manage 301/302 redirects. Useful when course/blog slugs change.</p>
+          <p style={{ margin: "6px 0 0", fontSize: 13, color: "#64748b" }}>Manage 301/302 redirects. Useful when course/blog slugs change. Self-references and redirect loops are rejected automatically.</p>
         </div>
         <button onClick={() => { setEditing(null); setForm({ from_path: "", to_path: "", status_code: 301, is_active: true }); setShowForm(true); }} style={S.btnHeader}>
           + Add Redirect

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, desc
 from pydantic import BaseModel
 from typing import Optional, List
-from datetime import datetime, date
+from datetime import datetime, date, timezone
 import json
 import re
 import httpx
@@ -59,6 +59,24 @@ class SeoSiteSchema(BaseModel):
     llms_txt: Optional[str] = None
     llms_full_enabled: Optional[bool] = None
     ai_bot_allow: Optional[str] = None
+    # ── Organization identity (structured entity fields) ──
+    org_legal_name: Optional[str] = None
+    org_alternate_name: Optional[str] = None
+    org_type: Optional[str] = None
+    org_phone: Optional[str] = None
+    org_email: Optional[str] = None
+    org_address_line1: Optional[str] = None
+    org_address_line2: Optional[str] = None
+    org_city: Optional[str] = None
+    org_state: Optional[str] = None
+    org_country: Optional[str] = None
+    org_postal_code: Optional[str] = None
+    org_latitude: Optional[float] = None
+    org_longitude: Optional[float] = None
+    org_same_as: Optional[str] = None      # JSON array of profile/social URLs
+    org_founder_name: Optional[str] = None
+    org_founding_date: Optional[str] = None
+    org_accreditation: Optional[str] = None
     gsc_refresh_token: Optional[str] = None  # write-only, never returned in GET
 
 class SeoPageMetaSchema(BaseModel):
@@ -71,6 +89,12 @@ class SeoPageMetaSchema(BaseModel):
     # NOTE: field is named schema_json_ld (not schema_json) to avoid shadowing
     # pydantic BaseModel.schema_json(). Stored in DB column schema_json.
     schema_json_ld: Optional[str] = None
+    # ── Indexing controls (None → leave existing/default) ──
+    robots_index: Optional[bool] = None
+    robots_follow: Optional[bool] = None
+    include_in_sitemap: Optional[bool] = None
+    include_in_llms: Optional[bool] = None
+    schema_enabled: Optional[bool] = None
 
 class CourseFaqCreate(BaseModel):
     question: str
@@ -164,8 +188,181 @@ def _get_base_url(db: Session) -> str:
 
 
 # ═══════════════════════════════════════════════════════════════
+#  VALIDATION HELPERS — validation-backed writes (IIN-183 Task 2)
+#  Every admin SEO write goes through these so invalid settings are
+#  rejected with a clear error instead of breaking public pages.
+# ═══════════════════════════════════════════════════════════════
+
+MAX_SCHEMA_JSON_BYTES = 100_000  # 100 KB — oversized JSON-LD is a performance risk
+MAX_REDIRECT_CHAIN_DEPTH = 10   # loop guard when following redirect chains
+
+# Deterministic cache invalidation map. Every mutation endpoint below
+# invalidates exactly these keys so public reads reflect the save after the
+# documented cache window (see documentation/seo-control-plane-api.md).
+CACHE_KEYS_SITE = ["seo_site", "site_settings", "seo_llms_txt", "seo_llms_full"]
+CACHE_KEYS_PAGES = ["seo_pages", "seo_llms_txt", "seo_llms_full"]
+CACHE_KEYS_REDIRECTS = ["seo:redirects"]
+CACHE_KEYS_FAQS = ["seo_llms_txt", "seo_llms_full"]
+CACHE_KEYS_DIRECTORY = ["seo:directory_links", "seo_llms_full"]
+
+
+def validate_schema_json(raw: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+    """Validate a JSON-LD string for admin save.
+
+    Returns (normalized_json_or_None, error_or_None). Empty/None input is
+    valid and normalizes to None (clears the field).
+    """
+    if raw is None:
+        return None, None
+    if not isinstance(raw, str):
+        return None, "Schema must be a JSON string"
+    stripped = raw.strip()
+    if not stripped:
+        return None, None
+    if len(stripped.encode("utf-8")) > MAX_SCHEMA_JSON_BYTES:
+        return None, f"Schema JSON too large (>{MAX_SCHEMA_JSON_BYTES // 1000} KB). Move large content into the page itself."
+    try:
+        parsed = json.loads(stripped)
+    except json.JSONDecodeError as e:
+        return None, f"Invalid JSON: {e.msg} (line {e.lineno}, column {e.colno})"
+    items = parsed if isinstance(parsed, list) else [parsed]
+    if not items:
+        return None, "Schema JSON must be an object or a non-empty array of objects"
+    for i, item in enumerate(items):
+        label = f"object {i + 1}" if isinstance(parsed, list) else "schema"
+        if not isinstance(item, dict):
+            return None, f"Invalid schema: {label} must be a JSON object"
+        if not item.get("@context"):
+            return None, f"Invalid schema: {label} is missing \"@context\" (expected \"https://schema.org\")"
+        if not item.get("@type"):
+            return None, f"Invalid schema: {label} is missing \"@type\" (e.g. \"WebPage\", \"Organization\")"
+    return json.dumps(parsed, ensure_ascii=False, indent=2), None
+
+
+def normalize_canonical_path(raw: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+    """Normalize a canonical path to a site-relative path.
+
+    Returns (normalized_or_None, error_or_None). Accepts "/path" or an
+    absolute URL on the site (path is extracted, query/fragment dropped).
+    """
+    if raw is None:
+        return None, None
+    path = raw.strip()
+    if not path:
+        return None, None
+    if any(ch.isspace() for ch in path):
+        return None, "Canonical path cannot contain spaces"
+    if path.startswith(("http://", "https://")):
+        from urllib.parse import urlparse
+        parsed = urlparse(path)
+        path = parsed.path or "/"
+    if not path.startswith("/"):
+        path = "/" + path
+    path = re.sub(r"/{2,}", "/", path)
+    path = path.split("?", 1)[0].split("#", 1)[0]
+    if path != "/" and path.endswith("/"):
+        path = path.rstrip("/") or "/"
+    if ".." in path:
+        return None, "Canonical path cannot contain '..'"
+    if len(path) > 255:
+        return None, "Canonical path too long (max 255 characters)"
+    return path, None
+
+
+def normalize_base_url(raw: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+    """Normalize the canonical base URL to scheme://host (no trailing slash)."""
+    if raw is None:
+        return None, None
+    url = raw.strip()
+    if not url:
+        return None, None
+    if any(ch.isspace() for ch in url):
+        return None, "Base URL cannot contain spaces"
+    if not url.startswith(("http://", "https://")):
+        url = "https://" + url
+    from urllib.parse import urlparse
+    parsed = urlparse(url)
+    if not parsed.netloc:
+        return None, "Base URL must include a host, e.g. https://iinmedu.com"
+    return f"{parsed.scheme}://{parsed.netloc}", None
+
+
+def validate_same_as(raw: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+    """Validate org_same_as: must be a JSON array of http(s) URLs."""
+    if raw is None:
+        return None, None
+    stripped = raw.strip()
+    if not stripped:
+        return None, None
+    try:
+        parsed = json.loads(stripped)
+    except json.JSONDecodeError as e:
+        return None, f"\"Same as\" social links must be a JSON array of URLs. Invalid JSON: {e.msg}"
+    if not isinstance(parsed, list) or any(not isinstance(u, str) for u in parsed):
+        return None, "\"Same as\" social links must be a JSON array of URL strings, e.g. [\"https://x.com/iinmedu\"]"
+    for u in parsed:
+        if u and not u.startswith(("http://", "https://")):
+            return None, f"\"Same as\" links must be absolute http(s) URLs. Invalid: {u}"
+    return json.dumps([u for u in parsed if u], ensure_ascii=False), None
+
+
+def normalize_redirect_path(raw: str, *, is_target: bool) -> tuple[str, Optional[str]]:
+    """Normalize a redirect path. from_path must be site-relative; to_path may
+    be an absolute http(s) URL (external/offsite redirects are allowed)."""
+    path = (raw or "").strip()
+    if not path:
+        return "", "Path cannot be empty"
+    if any(ch.isspace() for ch in path):
+        return "", "Redirect path cannot contain spaces"
+    if is_target and path.startswith(("http://", "https://")):
+        return path, None
+    if path.startswith(("http://", "https://")):
+        return "", "Use a site-relative path (starting with '/') — external targets belong in to_path only"
+    if not path.startswith("/"):
+        path = "/" + path
+    path = re.sub(r"/{2,}", "/", path).split("?", 1)[0].split("#", 1)[0]
+    if len(path) > 500:
+        return "", "Redirect path too long (max 500 characters)"
+    return path, None
+
+
+def check_redirect_loops(db: Session, from_path: str, to_path: str, exclude_id: Optional[int] = None) -> Optional[str]:
+    """Return an error message if saving this redirect would create a loop or
+    an over-deep chain, else None. Follows active redirects from to_path."""
+    if from_path == to_path:
+        return "A redirect cannot point to itself"
+    current = to_path
+    seen = {from_path}
+    for _ in range(MAX_REDIRECT_CHAIN_DEPTH):
+        if current.startswith(("http://", "https://")):
+            return None  # absolute target — chain ends here
+        row = db.query(Redirect).filter(
+            Redirect.from_path == current, Redirect.is_active == True
+        )
+        if exclude_id is not None:
+            row = row.filter(Redirect.id != exclude_id)
+        nxt = row.first()
+        if not nxt:
+            return None
+        target = nxt.to_path
+        if target in seen:
+            return f"Redirect loop detected: '{from_path}' → '{to_path}' → … → '{target}'"
+        seen.add(target)
+        current = target
+    return f"Redirect chain from '{from_path}' exceeds {MAX_REDIRECT_CHAIN_DEPTH} hops — simplify the chain"
+
+
+# ═══════════════════════════════════════════════════════════════
 #  1. GLOBAL SEO / AEO SITE SETTINGS
 # ═══════════════════════════════════════════════════════════════
+
+ORG_IDENTITY_FIELDS = [
+    "org_legal_name", "org_alternate_name", "org_type", "org_phone", "org_email",
+    "org_address_line1", "org_address_line2", "org_city", "org_state", "org_country",
+    "org_postal_code", "org_latitude", "org_longitude", "org_same_as",
+    "org_founder_name", "org_founding_date", "org_accreditation",
+]
+
 
 @router.get("/site")
 def get_seo_site_settings(db: Session = Depends(get_db)):
@@ -198,6 +395,9 @@ def get_seo_site_settings(db: Session = Depends(get_db)):
             "llms_full_enabled": s.llms_full_enabled if s.llms_full_enabled is not None else True,
             "ai_bot_allow": s.ai_bot_allow or json.dumps(DEFAULT_AI_BOTS),
         }
+    # ── Organization identity (public-safe structured entity fields) ──
+    for field in ORG_IDENTITY_FIELDS:
+        result[field] = getattr(s, field, None) if s else None
     cache.set("seo_site", result)
     return result
 
@@ -213,6 +413,48 @@ def update_seo_site_settings(
         s = SiteSettings()
         db.add(s)
     update_data = req.model_dump(exclude_unset=True)
+    save_warnings: list[str] = []
+
+    # ── Validation-backed writes: reject invalid values with clear errors ──
+    if "organization_schema" in update_data:
+        normalized, error = validate_schema_json(update_data["organization_schema"])
+        if error:
+            raise HTTPException(status_code=400, detail=f"Organization schema: {error}")
+        # Block unverified trust claims (plan decision: no fake/unverified
+        # rating schema). aggregateRating/review are stripped on save and at
+        # render time; the admin is told via the response warnings.
+        if normalized:
+            parsed_org = json.loads(normalized)
+            stripped_org = _strip_blocked_trust_keys(parsed_org)
+            if stripped_org != parsed_org:
+                save_warnings.append(
+                    "Removed unverified trust claims from organization schema: "
+                    + ", ".join(sorted(BLOCKED_TRUST_KEYS))
+                    + " require a verified review feed and cannot be published."
+                )
+                normalized = json.dumps(stripped_org, ensure_ascii=False, indent=2)
+        update_data["organization_schema"] = normalized
+    if "canonical_base_url" in update_data:
+        normalized, error = normalize_base_url(update_data["canonical_base_url"])
+        if error:
+            raise HTTPException(status_code=400, detail=f"Canonical base URL: {error}")
+        update_data["canonical_base_url"] = normalized
+    if "org_same_as" in update_data:
+        normalized, error = validate_same_as(update_data["org_same_as"])
+        if error:
+            raise HTTPException(status_code=400, detail=error)
+        update_data["org_same_as"] = normalized
+    if update_data.get("org_email"):
+        if "@" not in update_data["org_email"] or "." not in update_data["org_email"].split("@")[-1]:
+            raise HTTPException(status_code=400, detail="Organization email is not a valid email address")
+    for lat_field, lng_field in [("org_latitude", "org_longitude")]:
+        lat = update_data.get(lat_field)
+        lng = update_data.get(lng_field)
+        if lat is not None and not (-90 <= lat <= 90):
+            raise HTTPException(status_code=400, detail="Organization latitude must be between -90 and 90")
+        if lng is not None and not (-180 <= lng <= 180):
+            raise HTTPException(status_code=400, detail="Organization longitude must be between -180 and 180")
+
     for field, value in update_data.items():
         if hasattr(s, field):
             if isinstance(value, str) and value.strip() == "":
@@ -220,8 +462,12 @@ def update_seo_site_settings(
             else:
                 setattr(s, field, value)
     db.commit()
-    cache.invalidate_many(["seo_site", "site_settings"])
-    return {"status": "success"}
+    # Deterministic invalidation: site settings feed metadata, robots, llms output.
+    cache.invalidate_many(CACHE_KEYS_SITE)
+    response: dict = {"status": "success"}
+    if save_warnings:
+        response["warnings"] = save_warnings
+    return response
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -265,15 +511,30 @@ def upsert_seo_page(
     # Map schema_json_ld → schema_json DB column
     if "schema_json_ld" in data:
         data["schema_json"] = data.pop("schema_json_ld")
+
+    # ── Validation-backed writes: invalid schema/canonical rejected with 400 ──
+    if "schema_json" in data:
+        normalized, error = validate_schema_json(data["schema_json"])
+        if error:
+            raise HTTPException(status_code=400, detail=f"Custom schema: {error}")
+        data["schema_json"] = normalized
+    if "canonical_path" in data:
+        normalized, error = normalize_canonical_path(data["canonical_path"])
+        if error:
+            raise HTTPException(status_code=400, detail=f"Canonical path: {error}")
+        data["canonical_path"] = normalized
+
     for field, value in data.items():
         if hasattr(p, field):
             if isinstance(value, str) and value.strip() == "":
                 setattr(p, field, None)
             else:
                 setattr(p, field, value)
+    # Stamp explicit meta_updated_at so admin saves are observable in public output.
+    p.meta_updated_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(p)
-    cache.invalidate("seo_pages")
+    cache.invalidate_many(CACHE_KEYS_PAGES)
     return _page_out(p)
 
 
@@ -287,6 +548,12 @@ def _page_out(p: SeoPageMeta) -> dict:
         "canonical_path": p.canonical_path,
         "og_image_url": rewrite_url(p.og_image_url),
         "schema_json": p.schema_json,
+        "robots_index": p.robots_index if p.robots_index is not None else True,
+        "robots_follow": p.robots_follow if p.robots_follow is not None else True,
+        "include_in_sitemap": p.include_in_sitemap if p.include_in_sitemap is not None else True,
+        "include_in_llms": p.include_in_llms if p.include_in_llms is not None else True,
+        "schema_enabled": p.schema_enabled if p.schema_enabled is not None else True,
+        "meta_updated_at": p.meta_updated_at.isoformat() if p.meta_updated_at else None,
         "updated_at": p.updated_at.isoformat() if p.updated_at else None,
     }
 
@@ -353,6 +620,7 @@ def create_course_faq(
     db.add(faq)
     db.commit()
     db.refresh(faq)
+    cache.invalidate_many(CACHE_KEYS_FAQS)
     return _course_faq_out(faq)
 
 
@@ -370,6 +638,7 @@ def update_course_faq(
     for field, value in data.items():
         setattr(faq, field, value)
     db.commit()
+    cache.invalidate_many(CACHE_KEYS_FAQS)
     return _course_faq_out(faq)
 
 
@@ -384,6 +653,7 @@ def delete_course_faq(
         raise HTTPException(status_code=404, detail="FAQ not found")
     db.delete(faq)
     db.commit()
+    cache.invalidate_many(CACHE_KEYS_FAQS)
     return {"status": "success"}
 
 
@@ -398,6 +668,7 @@ def reorder_course_faqs(
         if faq:
             faq.order_index = item.order_index
     db.commit()
+    cache.invalidate_many(CACHE_KEYS_FAQS)
     return {"status": "success"}
 
 
@@ -420,8 +691,13 @@ def _course_faq_out(f: CourseFaq) -> dict:
 @router.get("/redirects")
 def list_redirects(db: Session = Depends(get_db)):
     """Public: list all active redirects (used by frontend middleware)."""
+    cached_val = cache.get("seo:redirects")
+    if cached_val is not None:
+        return cached_val
     redirects = db.query(Redirect).filter(Redirect.is_active == True).all()
-    return [_redirect_out(r) for r in redirects]
+    result = [_redirect_out(r) for r in redirects]
+    cache.set("seo:redirects", result)
+    return result
 
 
 @router.get("/redirects/all")
@@ -437,18 +713,30 @@ def create_redirect(
     device: str = Depends(require_device),
     db: Session = Depends(get_db),
 ):
-    existing = db.query(Redirect).filter(Redirect.from_path == req.from_path).first()
+    from_path, err = normalize_redirect_path(req.from_path, is_target=False)
+    if err:
+        raise HTTPException(status_code=400, detail=f"From path: {err}")
+    to_path, err = normalize_redirect_path(req.to_path, is_target=True)
+    if err:
+        raise HTTPException(status_code=400, detail=f"To path: {err}")
+    if req.status_code not in (301, 302, 307, 308):
+        raise HTTPException(status_code=400, detail="Status code must be 301, 302, 307 or 308")
+    existing = db.query(Redirect).filter(Redirect.from_path == from_path).first()
     if existing:
         raise HTTPException(status_code=409, detail="A redirect with this 'from_path' already exists")
+    loop_error = check_redirect_loops(db, from_path, to_path)
+    if loop_error:
+        raise HTTPException(status_code=400, detail=loop_error)
     r = Redirect(
-        from_path=req.from_path,
-        to_path=req.to_path,
+        from_path=from_path,
+        to_path=to_path,
         status_code=req.status_code,
         is_active=req.is_active,
     )
     db.add(r)
     db.commit()
     db.refresh(r)
+    cache.invalidate_many(CACHE_KEYS_REDIRECTS)
     return _redirect_out(r)
 
 
@@ -463,9 +751,30 @@ def update_redirect(
     if not r:
         raise HTTPException(status_code=404, detail="Redirect not found")
     data = req.model_dump(exclude_unset=True)
+    if "from_path" in data:
+        from_path, err = normalize_redirect_path(data["from_path"], is_target=False)
+        if err:
+            raise HTTPException(status_code=400, detail=f"From path: {err}")
+        clash = db.query(Redirect).filter(Redirect.from_path == from_path, Redirect.id != redirect_id).first()
+        if clash:
+            raise HTTPException(status_code=409, detail="A redirect with this 'from_path' already exists")
+        data["from_path"] = from_path
+    if "to_path" in data:
+        to_path, err = normalize_redirect_path(data["to_path"], is_target=True)
+        if err:
+            raise HTTPException(status_code=400, detail=f"To path: {err}")
+        data["to_path"] = to_path
+    if "status_code" in data and data["status_code"] not in (301, 302, 307, 308):
+        raise HTTPException(status_code=400, detail="Status code must be 301, 302, 307 or 308")
+    final_from = data.get("from_path", r.from_path)
+    final_to = data.get("to_path", r.to_path)
+    loop_error = check_redirect_loops(db, final_from, final_to, exclude_id=redirect_id)
+    if loop_error:
+        raise HTTPException(status_code=400, detail=loop_error)
     for field, value in data.items():
         setattr(r, field, value)
     db.commit()
+    cache.invalidate_many(CACHE_KEYS_REDIRECTS)
     return _redirect_out(r)
 
 
@@ -480,6 +789,7 @@ def delete_redirect(
         raise HTTPException(status_code=404, detail="Redirect not found")
     db.delete(r)
     db.commit()
+    cache.invalidate_many(CACHE_KEYS_REDIRECTS)
     return {"status": "success"}
 
 
@@ -573,8 +883,23 @@ def update_llms_txt(
 
 @router.get("/llms-full")
 def get_llms_full(db: Session = Depends(get_db)):
-    """Public: auto-generated full markdown dump of all content for LLMs."""
-    return {"content": _auto_generate_llms_full(db)}
+    """Public: auto-generated full markdown dump of all content for LLMs.
+
+    Respects the admin `llms_full_enabled` toggle: when disabled the response
+    carries enabled=false and the frontend route serves a 404 instead of the
+    file. Cached under `seo_llms_full`; invalidated by the SEO write endpoints
+    (CACHE_KEYS_SITE / CACHE_KEYS_FAQS / CACHE_KEYS_DIRECTORY)."""
+    cached_val = cache.get("seo_llms_full")
+    if cached_val is not None:
+        return cached_val
+    s = db.query(SiteSettings).first()
+    enabled = s.llms_full_enabled if s and s.llms_full_enabled is not None else True
+    if not enabled:
+        result = {"enabled": False, "content": None}
+    else:
+        result = {"enabled": True, "content": _auto_generate_llms_full(db)}
+    cache.set("seo_llms_full", result)
+    return result
 
 
 def _auto_generate_llms_txt(db: Session) -> str:
@@ -1285,7 +1610,7 @@ def update_seo_directory_links(
 
     db.commit()
     db.refresh(entry)
-    cache.invalidate("seo:directory_links")
+    cache.invalidate_many(CACHE_KEYS_DIRECTORY)
 
     return {
         "status": "success",
@@ -1317,7 +1642,7 @@ def reset_seo_directory_links(
 
     db.commit()
     db.refresh(entry)
-    cache.invalidate("seo:directory_links")
+    cache.invalidate_many(CACHE_KEYS_DIRECTORY)
 
     return {
         "status": "success",
@@ -1326,3 +1651,415 @@ def reset_seo_directory_links(
     }
 
 
+
+# ═══════════════════════════════════════════════════════════════
+#  11. VALIDATION — admin preview/validate + dashboard summary
+# ═══════════════════════════════════════════════════════════════
+
+class SchemaValidateRequest(BaseModel):
+    # Named schema_json_ld (not schema_json) to avoid shadowing
+    # pydantic BaseModel.schema_json() — same convention as SeoPageMetaSchema.
+    schema_json_ld: str
+
+
+@router.post("/validate/schema")
+def validate_schema_endpoint(
+    req: SchemaValidateRequest,
+    device: str = Depends(require_device),
+):
+    """Admin: validate a JSON-LD string WITHOUT saving. Used by the admin
+    editors for live validation feedback before a save attempt."""
+    normalized, error = validate_schema_json(req.schema_json_ld)
+    return {"valid": error is None, "error": error, "normalized": normalized}
+
+
+def _redirect_cycles(db: Session) -> list[list[str]]:
+    """Detect cycles in the active redirect graph (DFS, iterative)."""
+    edges: dict[str, str] = {}
+    for r in db.query(Redirect).filter(Redirect.is_active == True).all():
+        if not r.to_path.startswith(("http://", "https://")):
+            edges[r.from_path] = r.to_path
+    cycles: list[list[str]] = []
+    seen_cycles: set[tuple[str, ...]] = set()
+    for start in edges:
+        path: list[str] = []
+        node = start
+        while node in edges and node not in path:
+            path.append(node)
+            node = edges[node]
+        if node in path:  # found a cycle
+            idx = path.index(node)
+            cycle = path[idx:]
+            key = tuple(min(cycle[i:] + cycle[:i] for i in range(len(cycle))))
+            if key not in seen_cycles:
+                seen_cycles.add(key)
+                cycles.append(cycle + [node])
+    return cycles
+
+
+@router.get("/validation/summary")
+def validation_summary(device: str = Depends(require_device), db: Session = Depends(get_db)):
+    """Admin: validation status across the SEO control plane — powers the
+    SEO Dashboard warnings. Checks schema JSON validity (site + per page),
+    canonical base URL format, org identity completeness, redirect loops,
+    and llms.txt configuration."""
+    checks: list[dict] = []
+    s = db.query(SiteSettings).first()
+
+    def add_check(name: str, level: str, message: str, fix_path: Optional[str] = None):
+        checks.append({"name": name, "level": level, "message": message, "fix_path": fix_path})
+
+    # ── Site-level organization schema ──
+    org_schema = s.organization_schema if s else None
+    if org_schema:
+        _, err = validate_schema_json(org_schema)
+        if err:
+            add_check("organization_schema", "error", f"Organization schema invalid: {err}", "/admin/seo/site")
+        else:
+            add_check("organization_schema", "ok", "Organization schema is valid JSON-LD")
+    else:
+        add_check("organization_schema", "info", "No custom organization schema set (auto schema will be used)", "/admin/seo/site")
+
+    # ── Per-page custom schema ──
+    pages = db.query(SeoPageMeta).all()
+    invalid_pages = []
+    for p in pages:
+        if p.schema_json:
+            _, err = validate_schema_json(p.schema_json)
+            if err:
+                invalid_pages.append(f"{p.page_key}: {err}")
+    if invalid_pages:
+        add_check("page_schema", "error", "Invalid custom schema on: " + "; ".join(invalid_pages), "/admin/seo/pages")
+    else:
+        add_check("page_schema", "ok", f"All custom page schemas valid ({sum(1 for p in pages if p.schema_json)} set)")
+
+    # ── Canonical base URL ──
+    base = s.canonical_base_url if s else None
+    if base:
+        _, err = normalize_base_url(base)
+        add_check("canonical_base_url", "ok" if not err else "error",
+                  "Canonical base URL format OK" if not err else f"Canonical base URL invalid: {err}",
+                  "/admin/seo/site")
+    else:
+        add_check("canonical_base_url", "warning", "Canonical base URL not set — falling back to PUBLIC_BASE_URL env", "/admin/seo/site")
+
+    # ── Organization identity completeness (GEO entity signals) ──
+    if s:
+        missing = [f for f, v in [
+            ("legal/brand name", s.org_legal_name or s.site_name),
+            ("phone", s.org_phone), ("email", s.org_email),
+            ("address", s.org_address_line1 or s.org_city),
+            ("social links", s.org_same_as),
+        ] if not v]
+        if missing:
+            add_check("org_identity", "warning", f"Organization identity incomplete — missing: {', '.join(missing)}", "/admin/seo/site")
+        else:
+            add_check("org_identity", "ok", "Organization identity complete (name, contact, address, socials)")
+
+    # ── Redirect loops ──
+    cycles = _redirect_cycles(db)
+    if cycles:
+        add_check("redirect_loops", "error", "Redirect loop(s) detected: " + " | ".join(" → ".join(c) for c in cycles[:3]), "/admin/seo/redirects")
+    else:
+        add_check("redirect_loops", "ok", "No redirect loops")
+
+    # ── llms.txt configuration ──
+    llms_enabled = s.llms_full_enabled if s and s.llms_full_enabled is not None else True
+    add_check("llms_full_enabled", "info" if llms_enabled else "warning",
+              "/llms-full.txt is enabled" if llms_enabled else "/llms-full.txt is DISABLED (llms_full_enabled=false)", "/admin/seo/llms")
+    if s and s.llms_txt and s.llms_txt.strip():
+        add_check("llms_manual", "info", "Manual llms.txt override active — auto generation is bypassed until cleared", "/admin/seo/llms")
+
+    levels = [c["level"] for c in checks]
+    overall = "errors" if "error" in levels else ("warnings" if "warning" in levels else "ok")
+    return {
+        "overall": overall,
+        "checks": checks,
+        "error_count": levels.count("error"),
+        "warning_count": levels.count("warning"),
+    }
+
+
+# ══════════════════════════════════════════════════════════════
+#  12. SCHEMA PREVIEW + RICH VALIDATION (IIN-183 Task 3)
+#  - Effective Organization/WebSite schema preview (what the homepage emits)
+#  - Per-type JSON-LD validation with blocked unverified trust claims
+# ══════════════════════════════════════════════════════════════
+
+# Trust claims that must never be published without a verified data source.
+# aggregateRating/review require a real, auditable review feed (plan decision:
+# no fake/unverified rating schema or claims).
+BLOCKED_TRUST_KEYS = {"aggregateRating", "review"}
+
+
+def _strip_blocked_trust_keys(node):
+    """Recursively drop blocked trust-claim keys from a parsed schema object."""
+    if isinstance(node, dict):
+        return {
+            k: _strip_blocked_trust_keys(v)
+            for k, v in node.items()
+            if k not in BLOCKED_TRUST_KEYS
+        }
+    if isinstance(node, list):
+        return [_strip_blocked_trust_keys(v) for v in node]
+    return node
+
+
+def _deep_merge(base: dict, override: dict) -> dict:
+    """Field-by-field merge; override wins for keys it provides. None values in
+    the override never clear base fields (matches the frontend builder)."""
+    out = dict(base)
+    for k, v in override.items():
+        if v is None:
+            continue
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _deep_merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def _parse_schema_override(raw):
+    """Parse an admin override JSON string; None when unset/invalid/not an object."""
+    if not raw or not raw.strip():
+        return None
+    try:
+        parsed = json.loads(raw)
+    except Exception:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    return _strip_blocked_trust_keys(parsed)
+
+
+def _build_effective_org_schema(db: Session) -> dict:
+    """Server mirror of the frontend Organization schema builder.
+
+    Priority: structured org identity fields (Task 2 control plane) ->
+    contact-page settings -> site settings. Unknown fields are omitted, never
+    guessed. The admin organization_schema override is merged field-by-field
+    with blocked trust claims stripped.
+    """
+    from models import ContactSettings
+
+    s = db.query(SiteSettings).first()
+    cs = db.query(ContactSettings).first()
+    base = _get_base_url(db)
+    site_name = (s.site_name if s else None) or "IINM"
+
+    org = {
+        "@type": "Organization" if (s and (s.org_type or "") == "Organization") else "EducationalOrganization",
+        "name": site_name,
+        "url": base,
+    }
+    if s and s.org_legal_name:
+        org["legalName"] = s.org_legal_name
+    if s and s.org_alternate_name:
+        org["alternateName"] = s.org_alternate_name
+    if s and s.meta_description:
+        org["description"] = s.meta_description
+    if s and s.logo_url:
+        org["logo"] = {"@type": "ImageObject", "url": rewrite_url(s.logo_url)}
+
+    phone = (s.org_phone if s else None) or (cs.phone1 if cs else None)
+    email = (s.org_email if s else None) or (cs.email1 if cs else None)
+
+    street = ", ".join(x for x in [
+        (s.org_address_line1 if s else None) or (cs.address_line1 if cs else None),
+        (s.org_address_line2 if s else None) or (cs.address_line2 if cs else None),
+    ] if x)
+    locality = (s.org_city if s else None) or (cs.city if cs else None)
+    region = (s.org_state if s else None) or (cs.state if cs else None)
+    postal = (s.org_postal_code if s else None) or (cs.pin_code if cs else None)
+    country = (s.org_country if s else None) or (cs.country if cs else None)
+    address = {"@type": "PostalAddress"}
+    if street:
+        address["streetAddress"] = street
+    if locality:
+        address["addressLocality"] = locality
+    if region:
+        address["addressRegion"] = region
+    if postal:
+        address["postalCode"] = postal
+    if country:
+        address["addressCountry"] = country
+    if len(address) > 1:
+        org["address"] = address
+
+    if phone:
+        org["telephone"] = phone
+    if email:
+        org["email"] = email
+
+    lat = s.org_latitude if s else None
+    lng = s.org_longitude if s else None
+    if lat is None and cs and cs.map_lat:
+        try:
+            lat = float(cs.map_lat)
+        except (TypeError, ValueError):
+            lat = None
+    if lng is None and cs and cs.map_lng:
+        try:
+            lng = float(cs.map_lng)
+        except (TypeError, ValueError):
+            lng = None
+    geo = {"@type": "GeoCoordinates"}
+    if lat is not None:
+        geo["latitude"] = lat
+    if lng is not None:
+        geo["longitude"] = lng
+    if len(geo) > 1:
+        org["geo"] = geo
+
+    same_as = []
+    if s and s.org_same_as:
+        try:
+            parsed = json.loads(s.org_same_as)
+            if isinstance(parsed, list):
+                same_as = [u for u in parsed if isinstance(u, str) and u.strip()]
+        except Exception:
+            same_as = []
+    if not same_as and cs:
+        same_as = [u for u in [
+            cs.facebook_url, cs.instagram_url, cs.linkedin_url,
+            cs.youtube_url, cs.twitter_url,
+        ] if u]
+    if same_as:
+        org["sameAs"] = same_as
+
+    if phone or email:
+        contact_point = {
+            "@type": "ContactPoint",
+            "contactType": "customer service",
+            "url": f"{base}/contact-us",
+        }
+        if phone:
+            contact_point["telephone"] = phone
+        if email:
+            contact_point["email"] = email
+        org["contactPoint"] = contact_point
+
+    if s and s.org_founder_name:
+        org["founder"] = {"@type": "Person", "name": s.org_founder_name}
+    if s and s.org_founding_date:
+        org["foundingDate"] = s.org_founding_date
+
+    override = _parse_schema_override(s.organization_schema if s else None)
+    if override:
+        org = _deep_merge(org, override)
+    return {"@context": "https://schema.org", **org}
+
+
+@router.get("/schema/preview")
+def schema_preview(db: Session = Depends(get_db)):
+    """Admin: preview the EFFECTIVE organization + website JSON-LD exactly as
+    the homepage emits it (auto schema + admin override, trust claims stripped)."""
+    s = db.query(SiteSettings).first()
+    base = _get_base_url(db)
+    site_name = (s.site_name if s else None) or "IINM"
+    website = {
+        "@context": "https://schema.org",
+        "@type": "WebSite",
+        "name": site_name,
+        "url": base,
+        "potentialAction": {
+            "@type": "SearchAction",
+            "target": {
+                "@type": "EntryPoint",
+                "urlTemplate": f"{base}/courses?search={{search_term_string}}",
+            },
+            "query-input": "required name=search_term_string",
+        },
+    }
+    return {"organization": _build_effective_org_schema(db), "website": website}
+
+
+# Required / recommended properties per type (Google Rich Results + schema.org
+# core). Required-missing -> error; recommended-missing -> warning.
+SCHEMA_TYPE_REQUIREMENTS = {
+    "Organization": (["name"], ["url", "logo", "description", "address", "telephone", "sameAs"]),
+    "EducationalOrganization": (["name"], ["url", "logo", "description", "address", "telephone", "sameAs"]),
+    "WebSite": (["name"], ["url", "potentialAction"]),
+    "WebPage": (["name"], ["url"]),
+    "AboutPage": (["name"], ["url"]),
+    "ContactPage": (["name"], ["url"]),
+    "Course": (["name", "description"], ["provider", "offers", "courseInstance"]),
+    "BlogPosting": (["headline"], ["author", "datePublished", "publisher", "image"]),
+    "FAQPage": (["mainEntity"], []),
+    "BreadcrumbList": (["itemListElement"], []),
+    "ItemList": (["itemListElement"], []),
+    "JobPosting": (["title", "description"], ["datePosted", "hiringOrganization", "jobLocation", "validThrough"]),
+}
+
+
+def _validate_jsonld_object(obj) -> dict:
+    """Validate a single JSON-LD object. Returns {type, errors, warnings, blocked}."""
+    errors = []
+    warnings = []
+    blocked = []
+
+    if not isinstance(obj, dict):
+        return {"type": None, "errors": ["Schema must be a JSON object"], "warnings": warnings, "blocked": blocked}
+
+    def _scan(node, path):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if k in BLOCKED_TRUST_KEYS:
+                    blocked.append(f"{path}{k}")
+                else:
+                    _scan(v, f"{path}{k}.")
+        elif isinstance(node, list):
+            for i, v in enumerate(node):
+                _scan(v, f"{path}[{i}].")
+
+    _scan(obj, "")
+
+    ctx = obj.get("@context")
+    if ctx != "https://schema.org":
+        errors.append(f'"@context" must be "https://schema.org" (got {json.dumps(ctx)})')
+    schema_type = obj.get("@type")
+    if not schema_type or not isinstance(schema_type, str):
+        errors.append('"@type" is missing')
+    else:
+        required, recommended = SCHEMA_TYPE_REQUIREMENTS.get(schema_type, ([], []))
+        for k in required:
+            if not obj.get(k):
+                errors.append(f'{schema_type}: required property "{k}" is missing')
+        for k in recommended:
+            if not obj.get(k):
+                warnings.append(f'{schema_type}: recommended property "{k}" is missing')
+
+    if schema_type == "FAQPage" and isinstance(obj.get("mainEntity"), list):
+        for i, q in enumerate(obj["mainEntity"]):
+            if not isinstance(q, dict) or not q.get("name") or not (q.get("acceptedAnswer") or {}).get("text"):
+                errors.append(f'FAQPage.mainEntity[{i}] needs "name" and "acceptedAnswer"."text"')
+    if schema_type == "BreadcrumbList" and isinstance(obj.get("itemListElement"), list):
+        for i, li in enumerate(obj["itemListElement"]):
+            if not isinstance(li, dict) or not li.get("name"):
+                errors.append(f'BreadcrumbList.itemListElement[{i}] needs "name"')
+            elif not li.get("position"):
+                warnings.append(f'BreadcrumbList.itemListElement[{i}] is missing "position"')
+
+    return {"type": schema_type, "errors": errors, "warnings": warnings, "blocked": blocked}
+
+
+class SchemaValidateRichRequest(BaseModel):
+    schema_json: str
+
+
+@router.post("/schema/validate")
+def schema_validate_rich(
+    req: SchemaValidateRichRequest,
+    device: str = Depends(require_device),
+):
+    """Admin: rich JSON-LD validation WITHOUT saving — per-type required /
+    recommended properties plus blocked unverified trust claims
+    (aggregateRating/review). Complements POST /validate/schema (JSON syntax)."""
+    normalized, error = validate_schema_json(req.schema_json)
+    if error:
+        return {"valid": False, "error": error, "results": []}
+    parsed = json.loads(normalized)
+    items = parsed if isinstance(parsed, list) else [parsed]
+    results = [_validate_jsonld_object(item) for item in items]
+    valid = all(not r["errors"] and not r["blocked"] for r in results)
+    return {"valid": valid, "error": None, "results": results}
