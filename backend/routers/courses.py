@@ -584,6 +584,8 @@ def get_public_courses(search: Optional[str] = None, course_type: Optional[str] 
             "upload_syllabus": rewrite_url(c.upload_syllabus),
             "instructors": [{"id": i.id, "name": i.name} for i in getattr(c, "instructors", [])],
             "course_type": c.course_type or "live_batch",
+            # Real updated_at for sitemap lastmod (IIN-183 Task 4); None → sitemap omits lastmod
+            "updated_at": c.updated_at.isoformat() if c.updated_at else None,
         })
     return result
 

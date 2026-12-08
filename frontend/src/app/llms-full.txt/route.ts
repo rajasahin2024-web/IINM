@@ -1,6 +1,6 @@
 import { serverFetch } from "@/lib/serverFetch";
 
-export const revalidate = 21600; // 6 hours
+export const dynamic = "force-dynamic";
 
 /**
  * /llms-full.txt — full markdown content dump for LLMs.
@@ -10,7 +10,10 @@ export const revalidate = 21600; // 6 hours
  * returns 404 so crawlers stop fetching it.
  */
 export async function GET() {
-  const data = await serverFetch("/seo/llms-full", 21600);
+  // The enabled/disabled switch must take effect immediately. The backend
+  // still caches the generated content in-process, so no-store here does not
+  // re-query the database for every crawler hit.
+  const data = await serverFetch("/seo/llms-full", 0);
   const payload = data && !("__dbDown" in data) ? (data as { enabled?: boolean; content?: string | null }) : null;
 
   if (payload && payload.enabled === false) {

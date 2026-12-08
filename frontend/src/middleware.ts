@@ -17,7 +17,24 @@ const REDIRECT_CACHE_TTL_MS = 60_000; // 60 seconds
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // Skip admin, maintenance, API, and static asset routes
+  // ── www → apex canonical host 301 (IIN-183 Task 4) ──
+  // This must run before every other route skip: canonical host enforcement
+  // applies to public pages, admin/API paths, and static assets alike.
+  // Exact allowlist match (no derived-host redirects) so a spoofed Host header
+  // can never turn this into an open redirect. Dev/IP hosts never match.
+  const CANONICAL_WWW_HOST = "www.iinmedu.com";
+  const CANONICAL_APEX_HOST = "iinmedu.com";
+  const hostHeader = (request.headers.get("host") || "").toLowerCase().split(":", 1)[0];
+  const requestHost = hostHeader || (request.nextUrl.hostname || "").toLowerCase();
+  if (requestHost === CANONICAL_WWW_HOST) {
+    return NextResponse.redirect(
+      new URL(`https://${CANONICAL_APEX_HOST}${pathname}${request.nextUrl.search}`),
+      301
+    );
+  }
+
+  // Skip admin, maintenance, API, and static asset routes for application-level
+  // redirect/maintenance handling (after canonical host enforcement above).
   if (
     pathname.startsWith("/admin") ||
     pathname === "/maintenance" ||
@@ -101,5 +118,8 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!admin|maintenance|_next|api).*)"],
+  // Run on every path so the www→apex canonical redirect above cannot be
+  // bypassed on admin/API/asset URLs. Non-public paths still skip the
+  // application redirect and maintenance checks inside middleware.
+  matcher: ["/:path*"],
 };

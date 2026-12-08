@@ -171,13 +171,15 @@ which public output reflects an admin save:
 | `/robots.txt` | `serverFetch("/seo/site")` | 3600s |
 | `/sitemap.xml` | courses/blogs/pages/jobs + `/seo/pages` | 3600s |
 | `/llms.txt` | `serverFetch("/seo/llms-txt")` | 3600s |
-| `/llms-full.txt` | `serverFetch("/seo/llms-full")` | 21600s (6h) |
+| `/llms-full.txt` | `serverFetch("/seo/llms-full", 0)` | immediate (`no-store` frontend fetch; backend generated content remains cache-backed) |
 | Redirect enforcement | middleware fetch of `/seo/redirects` | 60s in-memory |
 
 So the **maximum observed propagation** for an admin SEO save is the sum of the
 backend TTL (≤300s) and the relevant frontend revalidate window above
-(e.g. metadata ≤ ~10 min worst case, robots/sitemap/llms ≤ ~65 min,
-llms-full ≤ ~6h). Task 7's admin guide should quote these windows verbatim.
+(e.g. metadata ≤ ~10 min worst case, robots/sitemap/llms ≤ ~65 min).
+`llms_full_enabled` is the deliberate exception: `/llms-full.txt` reads the
+backend toggle with `no-store`, so disabling/enabling the file is immediate
+after the backend write. Task 7's admin guide should quote these windows verbatim.
 
 ---
 
@@ -192,9 +194,9 @@ llms-full ≤ ~6h). Task 7's admin guide should quote these windows verbatim.
   - `schema_json` + `schema_enabled` → `customSchema` rendered via `<JsonLd/>`
     (one `<script type="application/ld+json">` per object; invalid JSON never
     breaks the page — parse returns null).
-- `/llms-full.txt` route returns 404 when `enabled=false`.
-- `/sitemap.xml` respects `include_in_sitemap=false` for static page keys.
-- `frontend/src/middleware.ts` enforces active redirects (60s refresh).
+- `/llms-full.txt` route returns 404 when `enabled=false` and observes the toggle immediately.
+- `/sitemap.xml` respects `include_in_sitemap=false` or `robots_index=false` for static page keys, and `show_in_sitemap=false` for CMS pages.
+- `frontend/src/middleware.ts` enforces active redirects (60s refresh) and canonicalizes `www.iinmedu.com` to the apex with a 301 before any route exemptions.
 
 ## 5. Migration & rollback
 

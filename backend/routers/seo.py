@@ -20,7 +20,7 @@ from cache import cache
 from models import (
     SiteSettings, SeoPageMeta, Redirect, CourseFaq, Course,
     GscProperty, GscQueryStat, BlogPost, FAQ, CourseExtendedContent,
-    AISettings, SeoFooterDirectory, CareerJobPost, CareerCategory,
+    AISettings, SeoFooterDirectory, CareerJobPost, CareerCategory, StaticPage,
 )
 from routers.auth import require_device
 from helpers import rewrite_url
@@ -37,13 +37,18 @@ _SMOKE_PREFIX_RE = re.compile(r"^(smoke|microsmoke|smoketest|test)", re.IGNORECA
 _SMOKE_PUBLISH_ALLOWED = os.getenv("SMOKE_PUBLISH_ALLOWED", "0") == "1"
 
 
-def _is_smoke_or_test_course(c) -> bool:
+def _is_smoke_or_test_text(title: Optional[str], slug: Optional[str]) -> bool:
+    """Smoke/test pattern check on free title/slug pairs (blogs, jobs, pages)."""
     if _SMOKE_PUBLISH_ALLOWED:
         return False
-    t = (c.title or "").strip()
-    s = (c.slug or "").strip()
+    t = (title or "").strip()
+    s = (slug or "").strip()
     return bool(_SMOKE_TOKEN_RE.search(t) or _SMOKE_TOKEN_RE.search(s)
                 or _SMOKE_PREFIX_RE.match(t) or _SMOKE_PREFIX_RE.match(s))
+
+
+def _is_smoke_or_test_course(c) -> bool:
+    return _is_smoke_or_test_text(c.title, c.slug)
 
 # ═══════════════════════════════════════════════════════════════
 #  PYDANTIC SCHEMAS
@@ -158,7 +163,34 @@ DEFAULT_AI_BOTS = {
     "anthropic-ai": True,
 }
 
-STATIC_PAGE_KEYS = ["home", "about_us", "contact_us", "blog_list", "courses_list", "about_iinm"]
+STATIC_PAGE_KEYS = [
+    "home", "courses_list", "micro_courses", "blog_list", "about_us", "about_iinm",
+    "mission_vision", "certification", "sample_certificate", "our_team", "contact_us",
+    "career", "admission", "notice", "verification", "webinar",
+]
+
+# Page keys surfaced in the llms.txt "Pages" section, mapped to their routes.
+# Admin include_in_llms / robots_index controls (seo_page_meta) are respected.
+LLMS_PAGE_LINKS = [
+    ("courses_list", "/courses", "Courses"),
+    ("micro_courses", "/micro-courses", "Micro Courses"),
+    ("blog_list", "/blog", "Blog"),
+    ("admission", "/admission", "Admission"),
+    ("about_us", "/about-us", "About Us"),
+    ("contact_us", "/contact-us", "Contact Us"),
+    ("career", "/career", "Careers"),
+]
+
+
+def _course_route(c: Course) -> str:
+    """Canonical public route for a course — micro courses live under /micro-courses/."""
+    return "/micro-courses" if (c.course_type or "") == "micro" else "/courses"
+
+
+def _llms_excluded_page_keys(db: Session) -> set:
+    """Page keys excluded from llms output: admin include_in_llms=false or noindex."""
+    rows = db.query(SeoPageMeta).all()
+    return {p.page_key for p in rows if p.include_in_llms is False or p.robots_index is False}
 
 
 def _get_ai_bots(settings: SiteSettings) -> dict:
@@ -306,6 +338,35 @@ def validate_same_as(raw: Optional[str]) -> tuple[Optional[str], Optional[str]]:
     return json.dumps([u for u in parsed if u], ensure_ascii=False), None
 
 
+def validate_ai_bot_allow(raw: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+    """Validate the admin AI-crawler policy JSON.
+
+    The contract is a JSON object mapping robots user-agent tokens to explicit
+    boolean allow flags, e.g. {"GPTBot": true, "CCBot": false}. Rejecting
+    malformed policy at write time prevents robots.txt from silently falling
+    back to defaults while the admin believes a custom policy is active.
+    """
+    if raw is None:
+        return None, None
+    stripped = raw.strip()
+    if not stripped:
+        return None, None
+    try:
+        parsed = json.loads(stripped)
+    except json.JSONDecodeError as e:
+        return None, f"AI bot allow list must be valid JSON: {e.msg}"
+    if not isinstance(parsed, dict):
+        return None, "AI bot allow list must be a JSON object like {\"GPTBot\": true, \"CCBot\": false}"
+    normalized = {}
+    for name, allowed in parsed.items():
+        if not isinstance(name, str) or not name.strip() or any(ch.isspace() for ch in name.strip()):
+            return None, "AI bot names must be non-empty user-agent tokens without spaces"
+        if not isinstance(allowed, bool):
+            return None, f"AI bot '{name}' must map to true or false"
+        normalized[name.strip()] = allowed
+    return json.dumps(normalized, ensure_ascii=False), None
+
+
 def normalize_redirect_path(raw: str, *, is_target: bool) -> tuple[str, Optional[str]]:
     """Normalize a redirect path. from_path must be site-relative; to_path may
     be an absolute http(s) URL (external/offsite redirects are allowed)."""
@@ -444,6 +505,11 @@ def update_seo_site_settings(
         if error:
             raise HTTPException(status_code=400, detail=error)
         update_data["org_same_as"] = normalized
+    if "ai_bot_allow" in update_data:
+        normalized, error = validate_ai_bot_allow(update_data["ai_bot_allow"])
+        if error:
+            raise HTTPException(status_code=400, detail=error)
+        update_data["ai_bot_allow"] = normalized
     if update_data.get("org_email"):
         if "@" not in update_data["org_email"] or "." not in update_data["org_email"].split("@")[-1]:
             raise HTTPException(status_code=400, detail="Organization email is not a valid email address")
@@ -810,21 +876,37 @@ def _redirect_out(r: Redirect) -> dict:
 
 @router.get("/sitemap-status")
 def sitemap_status(db: Session = Depends(get_db)):
-    """Public: URL counts by type for sitemap status display."""
-    course_count = db.query(Course).filter(Course.status == "PUBLISHED").count()
-    blog_count = db.query(BlogPost).filter(BlogPost.status == "published").count()
-    static_count = len(STATIC_PAGE_KEYS)
-    last_course_mod = db.query(func.max(Course.updated_at)).filter(
-        Course.status == "PUBLISHED"
-    ).scalar()
-    last_blog_mod = db.query(func.max(BlogPost.updated_at)).filter(
-        BlogPost.status == "published"
-    ).scalar()
+    """Public: URL counts by type for sitemap status display.
+
+    Counts mirror what /sitemap.xml actually emits: smoke/test artifacts are
+    excluded (same guard as the sitemap), so the admin dashboard never shows
+    URLs the sitemap does not contain."""
+    courses_all = [c for c in db.query(Course).filter(Course.status == "PUBLISHED").all()
+                   if not _is_smoke_or_test_course(c)]
+    blogs_all = [p for p in db.query(BlogPost).filter(BlogPost.status == "published").all()
+                 if not _is_smoke_or_test_text(p.title, p.slug)]
+    jobs_all = [j for j in db.query(CareerJobPost).filter(CareerJobPost.status == "open").all()
+                if not _is_smoke_or_test_text(j.title, j.slug)]
+    cms_pages_all = [p for p in db.query(StaticPage).filter(StaticPage.status == "published").all()
+                     if p.show_in_sitemap is not False and not _is_smoke_or_test_text(p.title, p.slug)]
+    course_count = len(courses_all)
+    blog_count = len(blogs_all)
+    career_count = len(jobs_all)
+    cms_page_count = len(cms_pages_all)
+    excluded_static = {p.page_key for p in db.query(SeoPageMeta).all()
+                       if p.include_in_sitemap is False or p.robots_index is False}
+    static_count = len([key for key in STATIC_PAGE_KEYS if key not in excluded_static])
+    last_course_mod = max((c.updated_at for c in courses_all if c.updated_at), default=None)
+    last_blog_mod = max((p.updated_at for p in blogs_all if p.updated_at), default=None)
+    last_career_mod = max((j.updated_at or j.published_at for j in jobs_all if j.updated_at or j.published_at), default=None)
+    last_cms_mod = max((p.updated_at for p in cms_pages_all if p.updated_at), default=None)
     return {
         "courses": {"count": course_count, "last_modified": last_course_mod.isoformat() if last_course_mod else None},
         "blogs": {"count": blog_count, "last_modified": last_blog_mod.isoformat() if last_blog_mod else None},
+        "career": {"count": career_count, "last_modified": last_career_mod.isoformat() if last_career_mod else None},
+        "cms_pages": {"count": cms_page_count, "last_modified": last_cms_mod.isoformat() if last_cms_mod else None},
         "static": {"count": static_count},
-        "total": course_count + blog_count + static_count,
+        "total": course_count + blog_count + career_count + cms_page_count + static_count,
         "base_url": _get_base_url(db),
     }
 
@@ -851,15 +933,19 @@ def ping_sitemap(engine: str = "google", device: str = Depends(require_device), 
 
 @router.get("/llms-txt")
 def get_llms_txt(db: Session = Depends(get_db)):
-    """Public: return llms.txt content. Manual override if set, else auto-generated."""
+    """Public: return llms.txt content. Manual override if set, else auto-generated.
+
+    A manual override is served verbatim; when it has drifted from the live
+    catalog the response carries `warnings` (IIN-183 Task 4) which the admin
+    llms.txt page surfaces with a "Revert to Auto" nudge."""
     cached_val = cache.get("seo_llms_txt")
     if cached_val is not None:
         return cached_val
     s = db.query(SiteSettings).first()
     if s and s.llms_txt and s.llms_txt.strip():
-        result = {"content": s.llms_txt, "source": "manual"}
+        result = {"content": s.llms_txt, "source": "manual", "warnings": _llms_manual_warnings(db, s.llms_txt)}
     else:
-        result = {"content": _auto_generate_llms_txt(db), "source": "auto"}
+        result = {"content": _auto_generate_llms_txt(db), "source": "auto", "warnings": []}
     cache.set("seo_llms_txt", result)
     return result
 
@@ -879,6 +965,51 @@ def update_llms_txt(
     db.commit()
     cache.invalidate("seo_llms_txt")
     return {"status": "success"}
+
+
+# ── Manual override staleness detection (IIN-183 Task 4) ──
+# Smoke-family token anywhere in a line (delimited by start/end/space/-/_/./(/).
+# The generic `^test` course-prefix rule is intentionally NOT applied to free
+# text — it would false-positive on words like "Testimonials".
+_SMOKE_CONTENT_RE = re.compile(r"(?:^|[-_ /\(.])(smoke|microsmoke|smoketest)", re.IGNORECASE)
+_COURSE_LINK_RE = re.compile(r"/(micro-courses|courses)/([A-Za-z0-9_-]+)")
+
+
+def _llms_manual_warnings(db: Session, content: str) -> list:
+    """Return staleness warnings for a manual llms.txt override.
+
+    Compares the manual content against the current published catalog:
+    smoke/test entries, micro courses linked under the wrong route, links to
+    slugs that are no longer published, and published courses missing from
+    the override."""
+    warnings: list = []
+    smoke_lines = [ln.strip() for ln in content.splitlines() if _SMOKE_CONTENT_RE.search(ln)]
+    if smoke_lines:
+        warnings.append(
+            "Contains smoke/test entries (e.g. \"" + smoke_lines[0][:60] + "\") — remove them or revert to auto-generation."
+        )
+    courses = [c for c in db.query(Course).filter(Course.status == "PUBLISHED").order_by(Course.id.asc()).all()
+               if not _is_smoke_or_test_course(c)]
+    published = {c.slug: c for c in courses if c.slug}
+    referenced: dict = {}
+    for route, slug in _COURSE_LINK_RE.findall(content):
+        referenced.setdefault(slug, route)
+    wrong_route = sorted(
+        slug for slug, route in referenced.items()
+        if slug in published and (published[slug].course_type or "") == "micro" and route == "courses"
+    )
+    if wrong_route:
+        preview = ", ".join(wrong_route[:5]) + ("…" if len(wrong_route) > 5 else "")
+        warnings.append(f"Micro course(s) linked under /courses/ instead of /micro-courses/: {preview}.")
+    unknown = sorted(slug for slug in referenced if slug not in published)
+    if unknown:
+        preview = ", ".join(unknown[:5]) + ("…" if len(unknown) > 5 else "")
+        warnings.append(f"Links to course slug(s) that are not currently published: {preview}.")
+    missing = sorted(slug for slug in published if slug not in referenced)
+    if missing:
+        preview = ", ".join(missing[:5]) + ("…" if len(missing) > 5 else "")
+        warnings.append(f"{len(missing)} published course(s) not listed — override may be stale: {preview}.")
+    return warnings
 
 
 @router.get("/llms-full")
@@ -910,17 +1041,40 @@ def _auto_generate_llms_txt(db: Session) -> str:
     desc = (s.meta_description if s else None) or "AI-Powered Connected Learning Platform"
     lines.append(f"> {desc}")
     lines.append("")
-    lines.append("## Courses")
+
+    # ── Key pages (curated; admin include_in_llms respected) ──
+    llms_excluded = _llms_excluded_page_keys(db)
+    page_links = [(key, path, label) for key, path, label in LLMS_PAGE_LINKS if key not in llms_excluded]
+    if page_links:
+        lines.append("## Pages")
+        for _key, path, label in page_links:
+            lines.append(f"- [{label}]({base}{path})")
+        lines.append("")
+
+    # ── Courses: live batches / ebooks under /courses/, micro under /micro-courses/ ──
     courses = [c for c in db.query(Course).filter(Course.status == "PUBLISHED").order_by(Course.id.asc()).all()
                if not _is_smoke_or_test_course(c)]
-    for c in courses[:50]:
-        title = c.title or "Untitled"
-        slug = c.slug or ""
-        if slug:
-            lines.append(f"- [{title}]({base}/courses/{slug})")
-    lines.append("")
+    main_courses = [c for c in courses if (c.course_type or "") != "micro"]
+    micro_courses = [c for c in courses if (c.course_type or "") == "micro"]
+    if main_courses:
+        lines.append("## Courses")
+        for c in main_courses[:50]:
+            title = c.title or "Untitled"
+            slug = c.slug or ""
+            if slug:
+                lines.append(f"- [{title}]({base}/courses/{slug})")
+        lines.append("")
+    if micro_courses:
+        lines.append("## Micro Courses")
+        for c in micro_courses[:50]:
+            title = c.title or "Untitled"
+            slug = c.slug or ""
+            if slug:
+                lines.append(f"- [{title}]({base}/micro-courses/{slug})")
+        lines.append("")
     lines.append("## Blog")
-    posts = db.query(BlogPost).filter(BlogPost.status == "published").order_by(BlogPost.id.desc()).limit(20).all()
+    posts = [p for p in db.query(BlogPost).filter(BlogPost.status == "published").order_by(BlogPost.id.desc()).limit(20).all()
+             if not _is_smoke_or_test_text(p.title, p.slug)]
     for p in posts:
         title = p.title or "Untitled"
         slug = p.slug or ""
@@ -928,20 +1082,17 @@ def _auto_generate_llms_txt(db: Session) -> str:
             lines.append(f"- [{title}]({base}/blog/{slug})")
     lines.append("")
     lines.append("## Career & Job Openings")
-    jobs = db.query(CareerJobPost).filter(CareerJobPost.status == "open").order_by(CareerJobPost.is_featured.desc(), CareerJobPost.id.desc()).all()
+    jobs = [j for j in db.query(CareerJobPost).filter(CareerJobPost.status == "open").order_by(CareerJobPost.is_featured.desc(), CareerJobPost.id.desc()).all()
+            if not _is_smoke_or_test_text(j.title, j.slug)]
     for j in jobs:
         jtitle = j.title or "Job Opening"
         jslug = j.slug or ""
         if jslug:
             lines.append(f"- [{jtitle}]({base}/career/{jslug})")
     lines.append("")
-    lines.append("## About")
-    lines.append(f"- [About Us]({base}/about-us)")
-    lines.append(f"- [Contact Us]({base}/contact-us)")
-    lines.append(f"- [Careers]({base}/career)")
-    lines.append("")
     lines.append("## FAQs")
-    faqs = db.query(FAQ).filter(FAQ.is_active == True).order_by(FAQ.order_index.asc()).limit(20).all()
+    faqs = [f for f in db.query(FAQ).filter(FAQ.is_active == True).order_by(FAQ.order_index.asc()).limit(20).all()
+            if not _is_smoke_or_test_text(f.question, None)]
     for f in faqs:
         q = (f.question or "").strip()
         if q:
@@ -959,38 +1110,65 @@ def _auto_generate_llms_full(db: Session) -> str:
     parts.append(f"> Website: {base}")
     parts.append("")
 
-    # Courses
-    parts.append("## Courses")
-    parts.append("")
+    # ── Key pages for discovery (curated; admin include_in_llms respected) ──
+    llms_excluded = _llms_excluded_page_keys(db)
+    page_links = [(key, path, label) for key, path, label in LLMS_PAGE_LINKS if key not in llms_excluded]
+    if page_links:
+        parts.append("## Key Pages")
+        parts.append("")
+        for _key, path, label in page_links:
+            parts.append(f"- [{label}]({base}{path})")
+        parts.append("")
+
+    # Courses — live batches / ebooks under /courses/, micro under /micro-courses/
     courses = [c for c in db.query(Course).filter(Course.status == "PUBLISHED").order_by(Course.id.asc()).all()
                if not _is_smoke_or_test_course(c)]
-    for c in courses:
-        parts.append(f"### {c.title}")
+    main_courses = [c for c in courses if (c.course_type or "") != "micro"]
+    micro_courses = [c for c in courses if (c.course_type or "") == "micro"]
+
+    def _course_details(c, faq_query):
+        block = [f"### {c.title}"]
         if c.slug:
-            parts.append(f"URL: {base}/courses/{c.slug}")
+            block.append(f"URL: {base}{_course_route(c)}/{c.slug}")
         if c.description:
-            parts.append(f"Description: {_strip_html(c.description)[:500]}")
+            block.append(f"Description: {_strip_html(c.description)[:500]}")
         if c.what_you_will_learn:
-            parts.append(f"What you will learn: {_strip_html(c.what_you_will_learn)[:800]}")
+            block.append(f"What you will learn: {_strip_html(c.what_you_will_learn)[:800]}")
         if c.skill_level:
-            parts.append(f"Skill level: {c.skill_level}")
+            block.append(f"Skill level: {c.skill_level}")
         if c.instructor_name:
-            parts.append(f"Instructor: {c.instructor_name}")
-        # Course FAQs
-        cfaqs = db.query(CourseFaq).filter(
-            CourseFaq.course_id == c.id, CourseFaq.is_active == True
-        ).order_by(CourseFaq.order_index.asc()).all()
+            block.append(f"Instructor: {c.instructor_name}")
+        cfaqs = [fq for fq in faq_query(c.id) if not _is_smoke_or_test_text(fq.question, None)]
         if cfaqs:
-            parts.append("FAQs:")
+            block.append("FAQs:")
             for fq in cfaqs:
-                parts.append(f"  Q: {fq.question}")
-                parts.append(f"  A: {_strip_html(fq.answer)[:500]}")
+                block.append(f"  Q: {fq.question}")
+                block.append(f"  A: {_strip_html(fq.answer)[:500]}")
+        block.append("")
+        return block
+
+    def _active_course_faqs(course_id):
+        return db.query(CourseFaq).filter(
+            CourseFaq.course_id == course_id, CourseFaq.is_active == True
+        ).order_by(CourseFaq.order_index.asc()).all()
+
+    if main_courses:
+        parts.append("## Courses")
         parts.append("")
+        for c in main_courses:
+            parts.extend(_course_details(c, _active_course_faqs))
+
+    if micro_courses:
+        parts.append("## Micro Courses")
+        parts.append("")
+        for c in micro_courses:
+            parts.extend(_course_details(c, _active_course_faqs))
 
     # Blog posts
     parts.append("## Blog Posts")
     parts.append("")
-    posts = db.query(BlogPost).filter(BlogPost.status == "published").order_by(BlogPost.id.desc()).limit(100).all()
+    posts = [p for p in db.query(BlogPost).filter(BlogPost.status == "published").order_by(BlogPost.id.desc()).limit(100).all()
+             if not _is_smoke_or_test_text(p.title, p.slug)]
     for p in posts:
         parts.append(f"### {p.title}")
         if p.slug:
@@ -1004,7 +1182,8 @@ def _auto_generate_llms_full(db: Session) -> str:
     # Career Opportunities
     parts.append("## Career & Job Openings")
     parts.append("")
-    open_jobs = db.query(CareerJobPost).filter(CareerJobPost.status == "open").order_by(CareerJobPost.is_featured.desc(), CareerJobPost.id.desc()).all()
+    open_jobs = [oj for oj in db.query(CareerJobPost).filter(CareerJobPost.status == "open").order_by(CareerJobPost.is_featured.desc(), CareerJobPost.id.desc()).all()
+                 if not _is_smoke_or_test_text(oj.title, oj.slug)]
     for oj in open_jobs:
         parts.append(f"### {oj.title}")
         if oj.slug:
@@ -1022,7 +1201,8 @@ def _auto_generate_llms_full(db: Session) -> str:
         parts.append("")
 
     # Global FAQs
-    faqs = db.query(FAQ).filter(FAQ.is_active == True).order_by(FAQ.order_index.asc()).all()
+    faqs = [f for f in db.query(FAQ).filter(FAQ.is_active == True).order_by(FAQ.order_index.asc()).all()
+            if not _is_smoke_or_test_text(f.question, None)]
     if faqs:
         parts.append("## General FAQs")
         parts.append("")

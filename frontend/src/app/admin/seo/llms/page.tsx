@@ -20,6 +20,7 @@ function SeoLlmsInner() {
   const [loading, setLoading] = useState(true);
   const [content, setContent] = useState("");
   const [source, setSource] = useState("auto");
+  const [warnings, setWarnings] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [previewFull, setPreviewFull] = useState("");
   const [fullEnabled, setFullEnabled] = useState(true);
@@ -37,6 +38,7 @@ function SeoLlmsInner() {
         const data = await txtRes.json();
         setContent(data.content || "");
         setSource(data.source || "auto");
+        setWarnings(Array.isArray(data.warnings) ? data.warnings : []);
       }
       if (fullRes.ok) {
         const data = await fullRes.json();
@@ -100,6 +102,19 @@ function SeoLlmsInner() {
           </div>
         </div>
         <p style={{ fontSize: 13, color: "#64748b", marginBottom: 12 }}>Edit the manual override below, or leave empty for auto-generated content based on published courses, blogs, and FAQs.</p>
+        {source === "manual" && warnings.length > 0 && (
+          <div style={{ marginBottom: 12, padding: "10px 12px", background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 4 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: "#92400e", marginBottom: 6 }}>
+              ⚠ Manual override may be stale — it has drifted from the live catalog:
+            </div>
+            <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: "#92400e", lineHeight: 1.7 }}>
+              {warnings.map((w, i) => <li key={i}>{w}</li>)}
+            </ul>
+            <div style={{ fontSize: 12, color: "#92400e", marginTop: 6 }}>
+              Fix the entries above, or use <strong>Revert to Auto</strong> to regenerate from current data.
+            </div>
+          </div>
+        )}
         <textarea
           value={content}
           onChange={(e) => setContent(e.target.value)}

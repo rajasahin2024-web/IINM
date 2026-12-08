@@ -29,7 +29,7 @@ export function isDbDown(value: unknown): value is DbDownSentinel {
  * Fetch JSON from the backend API on the server side.
  *
  * @param path     API path starting with `/` (e.g. `/settings/site`)
- * @param revalidate  ISR cache duration in seconds (default 300 = 5 min)
+ * @param revalidate  ISR cache duration in seconds (default 300 = 5 min); pass 0 for no-store
  * @returns Parsed JSON, `null` on non-503 failure, or `{ __dbDown: true }` on 503/network error.
  */
 export async function serverFetch(
@@ -38,9 +38,10 @@ export async function serverFetch(
 ): Promise<any | null | DbDownSentinel> {
   try {
     const url = `${API_BASE_URL}${path}`;
-    const res = await fetch(url, {
-      next: { revalidate: revalidateSeconds },
-    });
+    const init: RequestInit & { next?: { revalidate: number } } = revalidateSeconds > 0
+      ? { next: { revalidate: revalidateSeconds } }
+      : { cache: "no-store" };
+    const res = await fetch(url, init);
 
     if (res.status === 503) {
       return { __dbDown: true };

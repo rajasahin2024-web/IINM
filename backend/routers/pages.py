@@ -251,6 +251,7 @@ def list_published_pages(response: Response, db: Session = Depends(get_db)):
             "slug": p.slug,
             "updated_at": p.updated_at.isoformat() if p.updated_at else None,
             "published_at": p.published_at.isoformat() if p.published_at else None,
+            "show_in_sitemap": p.show_in_sitemap,
         }
         for p in items
     ]

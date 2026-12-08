@@ -102,16 +102,28 @@ function SeoSitemapInner() {
           <li>/ (Home)</li>
           <li>/courses (Course listing)</li>
           <li>/courses/[slug] (Each published course)</li>
+          <li>/micro-courses (Micro course listing)</li>
+          <li>/micro-courses/[slug] (Each published micro course)</li>
           <li>/blog (Blog listing)</li>
           <li>/blog/[slug] (Each published blog post)</li>
-          <li>/about-us, /about-iinm, /contact-us</li>
+          <li>/career, /career/[slug] (Open job posts)</li>
+          <li>/admission, /notice, /verification, /webinar</li>
+          <li>/about-us, /about-iinm, /mission-vision, /certification, /sample-certificate, /our-team, /contact-us</li>
+          <li>/page/[slug] (Published CMS pages)</li>
         </ul>
+        <p style={{ fontSize: 12, color: "#64748b", margin: "12px 0 0" }}>
+          lastmod comes from each item's real <code>updated_at</code>; when no timestamp is known it is omitted
+          (never faked). Static routes have no DB timestamp, so they carry no lastmod.
+        </p>
         <h3 style={{ fontSize: 13, fontWeight: 700, marginTop: 16, marginBottom: 8, color: "#ef4444" }}>Excluded</h3>
         <ul style={{ margin: 0, padding: "0 0 0 20px", fontSize: 13, color: "#94a3b8", lineHeight: 1.8 }}>
           <li>/admin/* (Admin panel)</li>
           <li>/api/* (API routes)</li>
-          <li>/login, /device-admin, /device-request</li>
-          <li>Draft/unpublished courses and blogs</li>
+          <li>/login, /signin, /student, /invoice, /receipt, /device-admin, /device-request (private/utility)</li>
+          <li>Draft/unpublished courses, blogs and CMS pages</li>
+          <li>Smoke/test artifacts (filtered by pattern, same as the backend guard)</li>
+          <li>Pages with <code>include_in_sitemap=false</code> or <code>robots_index=false</code> in Pages SEO</li>
+          <li>CMS pages with <code>show_in_sitemap=false</code></li>
         </ul>
       </div>
     </div>
